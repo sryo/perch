@@ -5516,6 +5516,46 @@ async function roomTarget(target, tool) {
   if (S.crashed && tool !== "navigate" && tool !== "close_tab") throw roomCrashed(tabId);
   return { conn, S, name: m[1], targetId: m[2], tabId };
 }
+const ROOM_NOT_UP = /^no_browser: room '[^']+' is not up;/;
+// The room's guard ends the heaviest page when memory runs out: one this short takes no new page.
+const roomShort = (mem) => !!mem && mem.availableMb < Math.min(1024, mem.totalMb / 3);
+// A page on the Mac, on a private address or blank needs no sign-in (null); else its host.
+function roomFallbackHost(url) {
+  let h;
+  try { h = new URL(url).hostname; } catch { return null; }
+  if (!h || /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(h) || /\.(local|localhost|test)$/.test(h)) return null;
+  return h;
+}
+// The up room with the most free memory, among those not short of it that hold cookies for
+// host's site (its last two labels), or any for a null host. Unknown memory ranks last.
+async function roomFallback(asked, host) {
+  const site = host && host.split(".").slice(-2).join(".");
+  const ours = (d) => { d = String(d).replace(/^\./, ""); return d === site || d.endsWith("." + site); };
+  const rows = await Promise.all(Object.keys(roomRegistry()).filter((n) => n !== asked).map(async (n) => {
+    try {
+      const conn = await roomConn(n), mem = await roomMemory(n);
+      if (roomShort(mem)) return null;
+      if (site && !(await conn.send("Storage.getCookies", {})).cookies.some((c) => ours(c.domain))) return null;
+      return { n, free: mem ? mem.availableMb : -1 };
+    } catch { return null; }
+  }));
+  return rows.filter(Boolean).sort((x, y) => y.free - x.free)[0]?.n ?? null;
+}
+// rooms' size rule: size=, else a --window-size flag, else 1440x900.
+const roomSizeOf = (r) => r.size ?? ((r.flags ?? []).map((f) => /^--window-size=(\d+),(\d+)$/.exec(f)).find(Boolean)?.slice(1).join("x")) ?? "1440x900";
+// The tab looks as it would in the room it was asked for: its size, and a phone room's
+// scale, touch and user agent. For as long as this server's session to the tab lives.
+async function roomFitAs(conn, targetId, tabId, asked, host) {
+  const reg = roomRegistry(), r = reg[asked], flags = r.flags ?? [];
+  const flag = (k) => flags.map((f) => f.startsWith(k + "=") ? f.slice(k.length + 1) : null).find((v) => v != null);
+  const touch = flag("--touch-events") === "enabled", scale = Number(flag("--force-device-scale-factor")) || 0, ua = flag("--user-agent");
+  if (roomSizeOf(r) === roomSizeOf(reg[host]) && !touch && !scale && !ua) return;
+  const S = await roomSession(conn, targetId, tabId);
+  const [width, height] = roomSizeOf(r).split("x").map(Number);
+  await conn.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: touch }, S.id);
+  if (ua) await conn.send("Emulation.setUserAgentOverride", { userAgent: ua }, S.id);
+  if (touch) await conn.send("Emulation.setTouchEmulationEnabled", { enabled: true }, S.id);
+}
 // rooms' memory guard, as its relay reports it: {totalMb, availableMb, ended, last}, or null.
 async function roomMemory(name) {
   const r = roomRegistry()[name];
@@ -5874,14 +5914,25 @@ const ROOM_FNS = {
     return { href, waited: false, handoff: now ? await roomHandoff(t, href) : null };
   },
   async newTab(a) {
-    const name = ROOM_APP.exec(String(a.app))[1];
-    if (!name) throw new Error("bad_args: new_tab in a room takes app:\"room:<name>\"");
+    const asked = ROOM_APP.exec(String(a.app))[1];
+    if (!asked) throw new Error("bad_args: new_tab in a room takes app:\"room:<name>\"");
     const label = a.label ?? null;
     if (label != null && !ROOM_LABEL.test(String(label))) throw new Error("bad_args: new_tab label is lowercase letters, digits and dashes, starting with a letter (31 at most)");
+    // A room that is down costs a VM to start (and past the memory limit can't): the tab
+    // goes to a room that is up and signed in to the site instead, at the down room's size.
+    let name = asked, conn;
+    try { conn = await roomConn(asked); }
+    catch (e) {
+      if (!ROOM_NOT_UP.test(e.message)) throw e;
+      const host = roomFallbackHost(a.url);
+      name = await roomFallback(asked, host);
+      if (!name) throw Object.keys(roomRegistry()).length < 2 ? e : new Error(`${e.message}; ${host ? `no room that is up has ${host}'s cookies` : "no other room is up with memory to spare"}`);
+      conn = await roomConn(name);
+    }
     const run = async () => {
-    const conn = await roomConn(name), at = Date.now();
+    const at = Date.now();
     const pages = await roomPages(conn);
-    const out = (tabId, reused) => ({ app: `room:${name}`, tabId: label ? `room:${name}:${label}` : tabId, ...(reused ? { reused } : {}) });
+    const out = (tabId, reused) => ({ app: `room:${name}`, tabId: label ? `room:${name}:${label}` : tabId, ...(reused ? { reused } : {}), ...(name !== asked && { instead_of: `room:${asked}` }) });
     const claim = (tabId) => roomClaimSet(tabId, roomClaimNew(name, tabId, label));
     // A label already claimed is its server's to have back, or a dead server's to take over.
     const had = label && roomClaims().find((c) => c.room === name && c.label === label && pages.some((p) => c.tabId === `room:${name}:${p.targetId}`));
@@ -5907,13 +5958,13 @@ const ROOM_FNS = {
           claim(tabId);
           return roomLeaseNew(tabId);
         });
-        if (next) return out(tabId, true);
+        if (next) { if (name !== asked) await roomFitAs(conn, p.targetId, tabId, asked, name); return out(tabId, true); }
       }
     }
     // The room's guard ends the heaviest page once memory runs out, which is rarely the new one:
     // a room that can't hold another refuses it instead. An image from before the guard says nothing.
     const mem = await roomMemory(name);
-    if (mem && mem.availableMb < Math.min(1024, mem.totalMb / 3)) {
+    if (roomShort(mem)) {
       throw new Error(`no_browser: room '${name}' has ${mem.availableMb} MB free of ${mem.totalMb} MB, and another page could make it end one that is open; close_tab one you are done with, or give the room more memory, which restarts it: ${roomsCmd()} down ${name}; ${roomsCmd()} set ${name} memory=${2 * Math.ceil(mem.totalMb / 1024)}G; ${roomsCmd()} up ${name}`);
     }
     // Its own window: a room tab behind another in one window is hidden and gets no animation
@@ -5922,6 +5973,7 @@ const ROOM_FNS = {
     const { targetId } = await conn.send("Target.createTarget", { url: a.url, background: true, newWindow: true });
     const tabId = `room:${name}:${targetId}`;
     await roomLeaseChange(tabId, () => { claim(tabId); return roomLeaseNew(tabId); });
+    if (name !== asked) await roomFitAs(conn, targetId, tabId, asked, name);
     return out(tabId);
     };
     return label ? withRoomLabel(name, label, run) : run();

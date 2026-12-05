@@ -76,7 +76,7 @@ A room: a signed-in Chromium in a VM here; it can't reach this Mac's localhost.
 | Step | Call |
 |---|---|
 | Find | `list_tabs {app:"room"}` or `{app:"room:work"}`; ids are `room:<name>:<targetId>`. No `app`: rooms that are up list last. |
-| Open | `new_tab {app:"room:work"}`, then `navigate`. Yours until `close_tab` (rows: `holder`, `mine`). Subagent: own `label`, tabId `room:work:<label>`; reuse it to get the tab back. |
+| Open | `new_tab {app:"room:work"}`, then `navigate`. Yours until `close_tab` (rows: `holder`, `mine`). Subagent: own `label`, tabId `room:work:<label>`; reuse it to get the tab back. A room that is down: `new_tab {url}` opens in an up room with the site's cookies, at its size (`instead_of`). |
 | Act | Any tool with that `target.tabId`. Untargeted calls never reach a room. |
 | Move | `new_tab {from: <browser tabId>, app:"room:work"}`: same URL, page state stays behind; refill. `from` stays open. |
 

@@ -5,6 +5,7 @@
 // the point (data-rect boxes; the last match in document order wins) or the focused
 // element. Page.navigate loads `sites[url]` (html) as a fresh page. A dialog
 // opened with room.dialog(targetId, ...) blocks Runtime.evaluate until handled.
+// A room spec may hold cookies (what Storage.getCookies answers) and the registry's size and flags.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../../scripts/temp-dirs.mjs";
@@ -18,7 +19,7 @@ export function makeRooms({ rooms = { work: {} }, down = [], hangUpgrade = false
   const byPort = new Map();
   let port = 9300;
   for (const [name, spec] of Object.entries(rooms)) {
-    reg.rooms[name] = { name, profile: join(home, "profiles", name), sites: spec.registeredSites || [], cdp: { host: "127.0.0.1", port, token: TOKEN } };
+    reg.rooms[name] = { name, profile: join(home, "profiles", name), sites: spec.registeredSites || [], ...(spec.size && { size: spec.size }), ...(spec.flags && { flags: spec.flags }), cdp: { host: "127.0.0.1", port, token: TOKEN } };
     byPort.set(port, new FakeRoom(name, spec, down.includes(name)));
     port++;
   }
@@ -49,7 +50,8 @@ export function makeRooms({ rooms = { work: {} }, down = [], hangUpgrade = false
 }
 
 class FakeRoom {
-  constructor(name, { tabs = [{ url: "https://a.test/", html: "" }], sites = {} } = {}, down = false) {
+  constructor(name, { tabs = [{ url: "https://a.test/", html: "" }], sites = {}, cookies = [] } = {}, down = false) {
+    this.cookies = cookies;
     this.name = name;
     this.down = down;
     this.sites = sites;
@@ -129,6 +131,8 @@ class FakeRoom {
         this.sessions.set(s, params.targetId);
         return ok({ sessionId: s });
       }
+      case "Storage.getCookies": return ok({ cookies: this.cookies });
+      case "Emulation.setDeviceMetricsOverride": case "Emulation.setUserAgentOverride": case "Emulation.setTouchEmulationEnabled": return ok();
       case "Page.enable": case "Inspector.enable": case "Runtime.enable": case "Browser.setDownloadBehavior": return ok();
       case "Target.detachFromTarget": this.sessions.delete(params.sessionId); return ok();
       case "Page.getFrameTree": return ok({ frameTree: { frame: { id: "F-" + this.sessions.get(sessionId), url: t.dom.location.href } } });
