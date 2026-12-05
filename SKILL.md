@@ -76,7 +76,7 @@ A room: a signed-in Chromium in a VM here; it can't reach this Mac's localhost.
 | Step | Call |
 |---|---|
 | Find | `list_tabs {app:"room"}` or `{app:"room:work"}`; ids are `room:<name>:<targetId>`. No `app`: rooms that are up list last. |
-| Open | `new_tab {app:"room:work"}`, then `navigate`. Yours until `close_tab` (rows: `holder`, `mine`). Subagent: own `label`, tabId `room:work:<label>`; reuse it to get the tab back. A room that is down: `new_tab {url}` opens in an up room with the site's cookies, at its size (`instead_of`). |
+| Open | `new_tab {app:"room:work"}`, then `navigate`. Yours until `close_tab` (rows: `holder`, `mine`). Subagent: own `label`, tabId `room:work:<label>`; reuse it to get the tab back. |
 | Act | Any tool with that `target.tabId`. Untargeted calls never reach a room. |
 | Move | `new_tab {from: <browser tabId>, app:"room:work"}`: same URL, page state stays behind; refill. `from` stays open. |
 
@@ -85,7 +85,7 @@ Room tabs answer like shown ones: no `tab_not_visible`, `activate_tab` or `raise
 | Error | Next |
 |---|---|
 | `signed_out` / `challenge` (`handoff.status: "pending"`) | The user's; perch has notified them. Show `handoff.command` (`rooms signin <room> <url>`), wait, `navigate` again. Never type credentials. |
-| `no_browser: room 'x' is not up` | `rooms up x` in a shell, then retry. |
+| `no_browser: room 'x' is not up` | No up room signed in (else `instead_of`): `rooms up x` |
 | `no_browser: no room 'x'` | The user's: `rooms init x`. |
 | `tab_held` | Another agent has the tab (a room tab: retry after 5s idle unless claimed): `new_tab`. |
 | `stale_tab` | Closed or crashed: `list_tabs {app:"room:x"}`. |

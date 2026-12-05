@@ -32,6 +32,7 @@ export const JUSTIFIED = {
   flags: "a rooms CLI command",
   signed_out: "a room handoff error, tested in test/room.test.mjs",
   tab_held: "a room lease error, tested in test/room.test.mjs",
+  instead_of: "room tabs only, which the JXA golden world has none of; tested in test/room-fallback.test.mjs",
   "click.download": "room tabs only, which the JXA golden world has none of; tested in test/room.test.mjs",
   "new_tab.from": "moves a browser tab into a room, which the JXA golden world has none of; tested in test/room.test.mjs",
   "new_tab.label": "claims a room tab, which the JXA golden world has none of; tested in test/room.test.mjs",
