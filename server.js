@@ -6515,6 +6515,7 @@ async function loftMake(size) {
     if (e.code === "ENOENT") throw new Error(`no_browser: loft:"${size}" makes a loft, which needs loft installed (github.com/sryo/loft)`);
     let j = null; try { j = JSON.parse(e.stdout); } catch {}
     if (j?.code === "bad_size") throw new Error(`bad_args: ${j.error}`);
+    if (j?.code === "display_limit") throw new Error(`no_browser: ${j.error.replace(/ Take down .*$/, "")} close_tab a loft tab you're done with and retry, or use a room`);
     throw new Error(`no_browser: loft up ${size} failed: ${j?.error ?? e.message}`);
   }
   const id = JSON.parse(out).id;
@@ -6532,29 +6533,50 @@ async function loftRelease(id) {
 }
 const LOFT_HINT = "or new_tab {url, loft:true}";
 
-// A session that opened a loft window and went quiet would leave it, and a loft
-// perch made, up for as long as perch runs. So once no call has reached this server
-// for loftIdle.ms (an hour, as rooms stop; PERCH_LOFT_IDLE_MS, 0: never), perch
-// closes its windows still on a loft and downs the lofts it made. `closed` keeps the
-// handles of tabs that went with them, so a later call says why they are gone.
-export const loftIdle = { ms: 3600000, timer: null, busy: 0, closed: new Set() };
+// A loft window, and a loft perch made for it, is the agent's that opened it, like a
+// room: it says close_tab when done, and one its tabs got no call for loftIdle.ms
+// (ten minutes; PERCH_LOFT_IDLE_MS, 0: never) is closed, and its loft taken down.
+// Counted per window, not per server: subagents share one perch, so one agent's
+// calls would otherwise keep every other agent's loft up. `used` is the last call
+// per window key; `closed` keeps the handles of tabs that went with them, so a
+// later call says why they are gone.
+export const LOFT_IDLE_MS = 600000;
+export const loftIdle = { ms: LOFT_IDLE_MS, timer: null, busy: 0, closed: new Set(), used: new Map() };
 const LOFT_IDLE_GONE = "stale_tab: perch closed this tab's loft window after it went unused; reopen it with new_tab {url, loft}";
-function loftIdleArm(delta) {
+const loftIdleNote = (id) => `${id ? id + " is this tab's alone: " : ""}close_tab when you're done${id ? " and it goes" : ""}; unused for ${Math.round(loftIdle.ms / 60000)} minutes, perch closes it`;
+const loftKeys = () => [...loft.wins].flatMap(([app, ids]) => [...ids].map((id) => `${app}\0${id}`));
+function loftIdleArm(delta, tab) {
   loftIdle.busy += delta;
+  const key = tab != null && loft.tabWin.get(tab);
+  if (key) loftIdle.used.set(key, Date.now());
   clearTimeout(loftIdle.timer);
   loftIdle.timer = null;
   if (loftIdle.busy > 0 || !loft.wins.size || !(loftIdle.ms > 0)) return;
-  loftIdle.timer = setTimeout(() => { loftIdleClose().catch(() => {}); }, loftIdle.ms);
+  const now = Date.now(), next = Math.min(...loftKeys().map((k) => (loftIdle.used.get(k) ?? now) + loftIdle.ms));
+  loftIdle.timer = setTimeout(() => {
+    loftIdle.timer = null;
+    const at = Date.now(), stale = loftKeys().filter((k) => at - (loftIdle.used.get(k) ?? at) >= loftIdle.ms);
+    loftIdleClose(stale).catch(() => {}).finally(() => loftIdleArm(0));
+  }, Math.max(0, next - now));
   loftIdle.timer.unref?.();
 }
-export async function loftIdleClose() {
+// Closes the loft windows named by key (app NUL id; every one when not given) and
+// downs the lofts perch made for them.
+export async function loftIdleClose(keys) {
   if (loftIdle.busy > 0 || !loft.wins.size) return;
-  const res = await rt("closeLoftWins", loftArg());
+  const arg = loftArg();
+  if (keys) {
+    const want = new Set(keys);
+    for (const app of Object.keys(arg.wins)) { arg.wins[app] = arg.wins[app].filter((id) => want.has(`${app}\0${id}`)); if (!arg.wins[app].length) delete arg.wins[app]; }
+    if (!Object.keys(arg.wins).length) return;
+  }
+  const res = await rt("closeLoftWins", arg);
   const lofts = new Set();
   for (const { app, id, closed } of res) {
     const ids = loft.wins.get(app);
     if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
     const key = `${app}\0${id}`, lid = loft.winLoft.get(key);
+    loftIdle.used.delete(key);
     if (lid) { loft.winLoft.delete(key); lofts.add(lid); }
     for (const [tab, k] of loft.tabWin) if (k === key) { loft.tabWin.delete(tab); if (closed) loftIdle.closed.add(tab); }
   }
@@ -6579,10 +6601,11 @@ async function loftTab(url, app, from, label, onLoft) {
   if (id == null) throw new Error("bad_args: new_tab loft takes true, a loft id or WxH (an id: a letter, then a-z, 0-9 and -)");
   if (from != null || label != null || ROOM_APP.test(String(app))) throw new Error("bad_args: new_tab loft:true opens a browser window; it takes no from, label or room app");
   const size = LOFT_SIZE.test(id) ? id : null;
+  const at = url == null ? "about:blank" : checkUrl("new_tab", url);
   if (size) id = await loftMake(size);
   const h = loftHolder(id);
   if (!h) throw new Error(id === "default" ? LOFT_DOWN : `no_browser: loft ${id} is down; make it with loft up WIDTHxHEIGHT --id ${id} (github.com/sryo/loft), then retry`);
-  const req = { app: app || null, url: url == null ? "about:blank" : checkUrl("new_tab", url), loft: { displayId: h.displayId, noFocus: !focus.granted } };
+  const req = { app: app || null, url: at, loft: { displayId: h.displayId, noFocus: !focus.granted } };
   // The room signed in to the url's site, for the browser that would hand the window to Safari.
   try {
     const at = new URL(req.url), room = /^https?:$/.test(at.protocol) && Object.values(roomRegistry()).find((x) => (x.sites || []).some((s) => s.origin === at.origin));
@@ -6605,6 +6628,8 @@ async function loftTab(url, app, from, label, onLoft) {
     loft.tabWin.set(out.tabId, `${out.app}\0${loftWin.id}`);
     if (!loft.wins.has(out.app)) loft.wins.set(out.app, new Set());
     loft.wins.get(out.app).add(loftWin.id);
+    loftIdle.used.set(`${out.app}\0${loftWin.id}`, Date.now());
+    out.note = (out.note ? out.note + "; " : "") + loftIdleNote(out.loft);
     const r = loftWin.rect;
     if (!loft.rects.some((x) => x.x === r.x && x.y === r.y && x.w === r.w && x.h === r.h)) loft.rects.push(r);
     if (!loft.displays.includes(h.displayId)) loft.displays.push(h.displayId);
@@ -12710,12 +12735,13 @@ function withOutdated(out) {
 export async function handleCall(name, args = {}, opts = {}) {
   const kind = roomArgs(args) ? "system" : "display";
   holdAwake(kind);
-  loftIdleArm(1);
+  const tab = args?.target?.tabId ?? args?.tabId;
+  loftIdleArm(1, tab);
   try {
     const out = await handleCallCore(name, args, opts.signal);
     return withOutdated(await withGrantee(kind === "system" ? out : await withScreenWhy(loftIdleGone(out, args))));
   }
-  finally { holdAwake(kind); loftIdleArm(-1); }
+  finally { holdAwake(kind); loftIdleArm(-1, tab); }
 }
 function loftIdleGone(out, args) {
   const first = out?.content?.[0], tab = args?.target?.tabId ?? args?.tabId;

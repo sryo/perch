@@ -3,7 +3,7 @@
 // logs each argv line to $FAKE_LOFT_LOG, answers `up WxH --new --owner <pid> --json`
 // by writing $LOFT_HOME/lofts/loft-<n>.json (its holder pid: the caller, alive) for
 // display $FAKE_LOFT_DISPLAY, and `down <id>` by removing it. FAKE_LOFT=fail answers
-// up as loft does when the display can't be added; FAKE_LOFT=bad_size as for a bad size.
+// up as loft does when the display can't be added; FAKE_LOFT=bad_size as for a bad size, FAKE_LOFT=limit as at macOS's display limit.
 import { appendFileSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 const argv = process.argv.slice(2);
@@ -11,8 +11,9 @@ if (process.env.FAKE_LOFT_LOG) appendFileSync(process.env.FAKE_LOFT_LOG, argv.jo
 const dir = join(process.env.LOFT_HOME, "lofts");
 if (argv[0] === "up") {
   if (process.env.FAKE_LOFT === "fail") { console.log(JSON.stringify({ ok: false, code: "display_failed", error: "could not add the display: CGVirtualDisplay returned no display" })); process.exit(1); }
+  if (process.env.FAKE_LOFT === "limit") { console.log(JSON.stringify({ ok: false, code: "display_limit", error: "macOS took no more displays; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). Take down one that is done (loft down loft-9), or retry when one goes" })); process.exit(1); }
   const [w, h] = argv[1].split("x").map(Number);
-  if (process.env.FAKE_LOFT === "bad_size" || w < 640) { console.log(JSON.stringify({ ok: false, code: "bad_size", error: `size must be WIDTHxHEIGHT, from 640x480 to 5120x2880 (got ${argv[1]})` })); process.exit(2); }
+  if (process.env.FAKE_LOFT === "bad_size" || w < 240) { console.log(JSON.stringify({ ok: false, code: "bad_size", error: `size must be WIDTHxHEIGHT, from 240x240 to 5120x2880 (got ${argv[1]})` })); process.exit(2); }
   const displayId = Number(process.env.FAKE_LOFT_DISPLAY || 81);
   const owner = Number(argv[argv.indexOf("--owner") + 1]);
   mkdirSync(dir, { recursive: true });

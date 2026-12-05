@@ -7,7 +7,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, rooms, roomHint, INSTRUCTIONS, launchLeftovers, sweepLeftovers } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, launchLeftovers, sweepLeftovers } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
 import { page } from "./helpers/page.mjs";
@@ -91,7 +91,7 @@ test("R1 Chrome: a new window made with the loft's live bounds, its tab at the u
   const w = world.winSpec("Google Chrome", 0);
   assert.deepEqual([w.x, w.y, w.w, w.h], [4000, 0, 1440, 900]);
   assert.equal(world.tabsOf("Google Chrome", 0)[w.active].page.url, "https://job.test/");
-  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901" });
+  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", note: "close_tab when you're done; unused for 60 minutes, perch closes it" });
   assert.deepEqual(activations(), []);
   assert.equal(world.counts["win.index="], undefined, "no window raised");
   assert.deepEqual(world.tabsOf("Google Chrome", 1).map((t) => t.spec.id), ["u"], "the user's window is untouched");
@@ -180,7 +180,7 @@ test("F1 a named browser falls back too, Arc included; with the grant, the named
   holder();
   const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
   assert.equal(o.app, "Google Chrome");
-  assert.equal(o.note, undefined);
+  assert.equal(o.note, "close_tab when you're done; unused for 60 minutes, perch closes it", "no fallback said, only how to close it");
 });
 
 test("A1 without the grant, while the user is away, the loft window opens in their Chromium browser and the app they left gets the front back", async () => {
@@ -191,7 +191,7 @@ test("A1 without the grant, while the user is away, the loft window opens in the
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: true });
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.equal(o.app, "Google Chrome");
-  assert.equal(o.note, undefined);
+  assert.equal(o.note, "close_tab when you're done; unused for 60 minutes, perch closes it", "no fallback said, only how to close it");
   assert.equal(o.warning, undefined, "a raise nobody saw, undone, is not reported");
   assert.deepEqual(made().map(([, app, via]) => [app, via]), [["Google Chrome", "window"]]);
   assert.deepEqual(activations(), []);
@@ -446,7 +446,7 @@ test("M1 loft:\"<id>\" opens a window the size of that loft", async () => {
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: "wide" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.deepEqual(made().map(([, , , p]) => p), [{ bounds: { x: -1280, y: 0, width: 1280, height: 800 } }]);
-  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901" });
+  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", note: "close_tab when you're done; unused for 60 minutes, perch closes it" });
 });
 
 test("M1 a named loft that is down says how to make it, before any Apple Event", async () => {
@@ -508,7 +508,7 @@ test("S1 loft:\"WxH\" makes a loft that size, owned by perch, and opens the wind
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.deepEqual(runs(), [`up 1280x800 --new --owner ${process.pid} --label ${basename(process.cwd())} --json`]);
   assert.deepEqual(made().map(([, , , p]) => p), [{ bounds: { x: -1280, y: 0, width: 1280, height: 800 } }]);
-  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", loft: "loft-1" });
+  assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", loft: "loft-1", note: "loft-1 is this tab's alone: close_tab when you're done and it goes; unused for 60 minutes, perch closes it" });
 });
 
 test("S2 each loft:\"WxH\" call gets a loft of its own, so two windows of one size never share a frame; each goes with its window", async () => {
@@ -556,9 +556,35 @@ test("S3 without loft installed, or when loft fails, the error says so and nothi
   assert.equal(t, "error: no_browser: loft up 1280x800 failed: could not add the display: CGVirtualDisplay returned no display");
   process.env.FAKE_LOFT = "bad_size";
   ({ t } = await call("new_tab", { url: "https://a.test/", loft: "9999x9999" }));
-  assert.equal(t, "error: bad_args: size must be WIDTHxHEIGHT, from 640x480 to 5120x2880 (got 9999x9999)");
+  assert.equal(t, "error: bad_args: size must be WIDTHxHEIGHT, from 240x240 to 5120x2880 (got 9999x9999)");
   assert.deepEqual(made(), []);
   delete process.env.FAKE_LOFT;
+});
+
+test("S7 at macOS's display limit, the error names the lofts up and says to close a loft tab", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY] });
+  process.env.FAKE_LOFT = "limit";
+  const { t } = await call("new_tab", { url: "https://a.test/", loft: "1280x800" });
+  assert.equal(t, "error: no_browser: macOS took no more displays; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). close_tab a loft tab you're done with and retry, or use a room");
+  assert.deepEqual(made(), []);
+  delete process.env.FAKE_LOFT;
+});
+
+test("S9 a bad url is refused before any loft is made", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const { t } = await call("new_tab", { url: "data:text/html,x", loft: "1280x800" });
+  assert.match(t, /^error: bad_url: /);
+  assert.deepEqual(runs(), []);
+});
+
+test("S8 a phone-sized loft is asked of loft as is", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, { ...SIZED, x: -390, w: 390, h: 844 }] });
+  const { r, t } = await call("new_tab", { url: "https://job.test/", loft: "390x844" });
+  assert.equal(r.isError, undefined, t);
+  assert.match(runs()[0], /^up 390x844 --new /);
 });
 
 test("S4 loft ids follow rooms' pattern, so a size is never an id", async () => {
@@ -684,14 +710,29 @@ test("I1 a loft window no call has used for loftIdle.ms is closed, and its handl
   assert.deepEqual(world.log.filter(([k, a]) => k === "closeWindow" && a !== "Google Chrome"), [], "nothing else closed");
 });
 
-test("I2 calls keep a loft window open; idle counts from the last one", async () => {
+test("I2 calls to a loft tab keep its window open; idle counts from the last one", async () => {
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
+  holder();
+  loftIdle.ms = 80;
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 30)); await call("get_text", { target: { tabId: o.tabId } }); }
+  assert.deepEqual(closedWins(), [], "used every 30ms");
+  assert.ok(await until(() => closedWins().length), "closed once the calls stop");
+});
+
+test("I7 a loft window nobody calls is closed even while other calls keep reaching perch", async () => {
+  // Subagents share one perch: one agent's calls kept every other agent's loft up.
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
   holder();
   loftIdle.ms = 80;
   await call("new_tab", { url: "https://job.test/", loft: true });
-  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 30)); await call("list_tabs", {}); }
-  assert.deepEqual(closedWins(), [], "used every 30ms");
-  assert.ok(await until(() => closedWins().length), "closed once the calls stop");
+  const t0 = Date.now();
+  while (!closedWins().length && Date.now() - t0 < 1000) { await new Promise((r) => setTimeout(r, 20)); await call("list_tabs", {}); }
+  assert.deepEqual(closedWins(), [901], "closed though list_tabs ran every 20ms");
+});
+
+test("I8 the module's idle default is ten minutes", () => {
+  assert.equal(LOFT_IDLE_MS, 600000);
 });
 
 test("I3 a loft perch made goes down with its idle windows", async () => {
