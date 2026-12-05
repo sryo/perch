@@ -17,7 +17,7 @@ const rooms = (...a) => { try { return execFileSync("rooms", [...a, "--json"], {
 for (const n of [UP, DOWN]) { rooms("init", n); rooms("down", n); rooms("set", n, "memory=1G"); }
 rooms("flags", "set", DOWN, "--window-size=390,844");
 const up = rooms("up", UP);
-if (!/"state":"up"/.test(up)) { console.error(`room ${UP} didn't start: ${up.trim()}`); process.exit(1); }
+if (!/"state":"up"/.test(up)) { console.error(`room_down: room ${UP} did not start (${up.trim()}); rooms status, then rooms down a room nothing uses, and run this again`); process.exit(1); }
 
 let failed = 0;
 const check = (ok, what, got) => { if (!ok) { failed++; console.error(`FAIL ${what}: ${JSON.stringify(got)}`); } else console.error(`ok   ${what}`); };
