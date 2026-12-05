@@ -6543,7 +6543,7 @@ const LOFT_HINT = "or new_tab {url, loft:true}";
 export const LOFT_IDLE_MS = 600000;
 export const loftIdle = { ms: LOFT_IDLE_MS, timer: null, busy: 0, closed: new Set(), used: new Map() };
 const LOFT_IDLE_GONE = "stale_tab: perch closed this tab's loft window after it went unused; reopen it with new_tab {url, loft}";
-const loftIdleNote = (id) => `${id ? id + " is this tab's alone: " : ""}close_tab when you're done${id ? " and it goes" : ""}; unused for ${Math.round(loftIdle.ms / 60000)} minutes, perch closes it`;
+const loftIdleNote = (id) => `${id ? id + " is this tab's alone: " : ""}close_tab when you're done${id ? " and it goes" : ""}; unused for ${loftIdle.ms < 120000 ? Math.round(loftIdle.ms / 1000) + " seconds" : Math.round(loftIdle.ms / 60000) + " minutes"}, perch closes it`;
 const loftKeys = () => [...loft.wins].flatMap(([app, ids]) => [...ids].map((id) => `${app}\0${id}`));
 function loftIdleArm(delta, tab) {
   loftIdle.busy += delta;

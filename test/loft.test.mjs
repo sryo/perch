@@ -731,8 +731,13 @@ test("I7 a loft window nobody calls is closed even while other calls keep reachi
   assert.deepEqual(closedWins(), [901], "closed though list_tabs ran every 20ms");
 });
 
-test("I8 the module's idle default is ten minutes", () => {
+test("I8 the module's idle default is ten minutes; a short one is said in seconds", async () => {
   assert.equal(LOFT_IDLE_MS, 600000);
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
+  holder();
+  loftIdle.ms = 8000;
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.equal(o.note, "close_tab when you're done; unused for 8 seconds, perch closes it");
 });
 
 test("I3 a loft perch made goes down with its idle windows", async () => {
