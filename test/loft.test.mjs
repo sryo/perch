@@ -506,7 +506,7 @@ test("S1 loft:\"WxH\" makes a loft that size, owned by perch, and opens the wind
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.deepEqual(runs(), [`up 1280x800 --new --owner ${process.pid} --label ${basename(process.cwd())} --json`]);
+  assert.deepEqual(runs(), [`up 1280x800 --new --owner ${process.pid} --label ${basename(process.cwd())} --wait 60 --json`]);
   assert.deepEqual(made().map(([, , , p]) => p), [{ bounds: { x: -1280, y: 0, width: 1280, height: 800 } }]);
   assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", loft: "loft-1", note: "loft-1 is this tab's alone: close_tab when you're done and it goes; unused for 60 minutes, perch closes it" });
 });
@@ -561,12 +561,12 @@ test("S3 without loft installed, or when loft fails, the error says so and nothi
   delete process.env.FAKE_LOFT;
 });
 
-test("S7 at macOS's display limit, the error names the lofts up and says to close a loft tab", async () => {
+test("S7 at macOS's display limit, perch waits a minute for a loft to go, then names the lofts up and how to free one", async () => {
   sized();
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY] });
   process.env.FAKE_LOFT = "limit";
   const { t } = await call("new_tab", { url: "https://a.test/", loft: "1280x800" });
-  assert.equal(t, "error: no_browser: macOS took no more displays; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). close_tab a loft tab you're done with and retry, or use a room");
+  assert.equal(t, "error: no_browser: macOS took no more displays and none went in 60s; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). close_tab a loft tab you're done with and retry, ask the user to free one (loft down loft-9), or use a room");
   assert.deepEqual(made(), []);
   delete process.env.FAKE_LOFT;
 });

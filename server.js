@@ -6496,10 +6496,12 @@ const LOFT_ID = /^[a-z][a-z0-9-]{0,30}$/, LOFT_SIZE = /^\d{3,4}x\d{3,4}$/;
 export const loftId = (v) => (v === true || v === "default" ? "default" : typeof v === "string" && (LOFT_ID.test(v) || LOFT_SIZE.test(v)) ? v : null);
 // The app's PATH may lack Homebrew's bin; LOFT_BIN overrides.
 const LOFT_BINS = () => (process.env.LOFT_BIN ? [process.env.LOFT_BIN] : ["loft", "/opt/homebrew/bin/loft", "/usr/local/bin/loft"]);
-async function loftRun(args) {
+// At macOS's display limit a loft:"WxH" call waits this long for another loft to go.
+const LOFT_WAIT_S = 60;
+async function loftRun(args, timeout = 15000) {
   let last;
   for (const bin of LOFT_BINS()) {
-    try { return (await exec(bin, args, { timeout: 15000 })).stdout; } catch (e) { last = e; if (e.code !== "ENOENT") throw e; }
+    try { return (await exec(bin, args, { timeout })).stdout; } catch (e) { last = e; if (e.code !== "ENOENT") throw e; }
   }
   throw last;
 }
@@ -6511,11 +6513,14 @@ const loftLabel = () => basename(process.cwd()).replace(/[^A-Za-z0-9._-]+/g, "-"
 async function loftMake(size) {
   const label = loftLabel();
   let out;
-  try { out = await loftRun(["up", size, "--new", "--owner", String(process.pid), ...(label ? ["--label", label] : []), "--json"]); } catch (e) {
+  try { out = await loftRun(["up", size, "--new", "--owner", String(process.pid), ...(label ? ["--label", label] : []), "--wait", String(LOFT_WAIT_S), "--json"], (LOFT_WAIT_S + 15) * 1000); } catch (e) {
     if (e.code === "ENOENT") throw new Error(`no_browser: loft:"${size}" makes a loft, which needs loft installed (github.com/sryo/loft)`);
     let j = null; try { j = JSON.parse(e.stdout); } catch {}
     if (j?.code === "bad_size") throw new Error(`bad_args: ${j.error}`);
-    if (j?.code === "display_limit") throw new Error(`no_browser: ${j.error.replace(/ Take down .*$/, "")} close_tab a loft tab you're done with and retry, or use a room`);
+    if (j?.code === "display_limit") {
+      const free = / \(loft down ([a-z][a-z0-9-]*)\)/.exec(j.error)?.[1];
+      throw new Error(`no_browser: ${j.error.replace(/ Take down .*$/, "")} close_tab a loft tab you're done with and retry, ${free ? `ask the user to free one (loft down ${free}), ` : ""}or use a room`);
+    }
     throw new Error(`no_browser: loft up ${size} failed: ${j?.error ?? e.message}`);
   }
   const id = JSON.parse(out).id;

@@ -11,7 +11,7 @@ if (process.env.FAKE_LOFT_LOG) appendFileSync(process.env.FAKE_LOFT_LOG, argv.jo
 const dir = join(process.env.LOFT_HOME, "lofts");
 if (argv[0] === "up") {
   if (process.env.FAKE_LOFT === "fail") { console.log(JSON.stringify({ ok: false, code: "display_failed", error: "could not add the display: CGVirtualDisplay returned no display" })); process.exit(1); }
-  if (process.env.FAKE_LOFT === "limit") { console.log(JSON.stringify({ ok: false, code: "display_limit", error: "macOS took no more displays; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). Take down one that is done (loft down loft-9), or retry when one goes" })); process.exit(1); }
+  if (process.env.FAKE_LOFT === "limit") { console.log(JSON.stringify({ ok: false, code: "display_limit", error: "macOS took no more displays and none went in 60s; 1 loft is up: loft-9 1280x800 (Documents, owner pid 1). Take down one that is done (loft down loft-9), or retry with --wait <seconds>" })); process.exit(1); }
   const [w, h] = argv[1].split("x").map(Number);
   if (process.env.FAKE_LOFT === "bad_size" || w < 240) { console.log(JSON.stringify({ ok: false, code: "bad_size", error: `size must be WIDTHxHEIGHT, from 240x240 to 5120x2880 (got ${argv[1]})` })); process.exit(2); }
   const displayId = Number(process.env.FAKE_LOFT_DISPLAY || 81);
