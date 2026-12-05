@@ -12657,7 +12657,7 @@ const needsFocus = (name, args = {}, tried) => new Error(`needs_focus: ${name} w
 const routable = (name, args) => name === "new_tab" && args.app == null && args.loft == null && args.from == null && args.label == null;
 const ROUTE_LOCAL = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
 const ROUTE_LOFT = "1280x800";
-async function routedTab(args) {
+async function routedTab(args, last) {
   const url = args.url == null ? "about:blank" : checkUrl("new_tab", args.url);
   let web = null;
   try { const u = new URL(url); if (/^https?:$/.test(u.protocol) && !ROUTE_LOCAL.test(u.hostname)) web = u.origin; } catch {}
@@ -12682,6 +12682,7 @@ async function routedTab(args) {
   });
   if (o) return o;
   for (const r of reg.filter((r) => !signedIn(r))) { const o = await room(r); if (o) return o; }
+  if (last) return last();
   throw needsFocus("new_tab", args, tried);
 }
 
@@ -12733,9 +12734,15 @@ async function handleCallCore(name, args = {}, signal) {
     if (args.app != null) args = { ...args, app: matchApp(args.app) };
     if (args.target && args.target.app != null) args = { ...args, target: { ...args.target, app: matchApp(args.target.app) } };
     let routed = false;
-    if (movesFocus(name, args) && !focus.granted && !(await userAway()) && !(focus.granted = await askFocus(name, args, signal))) {
-      if (!routable(name, args)) throw needsFocus(name, args);
-      routed = true;
+    if (movesFocus(name, args) && !focus.granted) {
+      // A confirming client's yes covers the focus move a call names; a bare
+      // new_tab names none, so it is still routed first.
+      const confirmed = clientConfirms();
+      const allowed = (confirmed && !routable(name, args)) || (await userAway()) || (!confirmed && (focus.granted = await askFocus(name, args, signal)));
+      if (!allowed) {
+        if (!routable(name, args)) throw needsFocus(name, args);
+        routed = confirmed ? "confirmed" : true;
+      }
     }
     if (name === "close_tab" && args.tabId == null && args.target?.tabId != null) args = { ...args, tabId: args.target.tabId };
     // A label handle runs on its claimed tab's targetId handle, and results name it as the caller did.
@@ -12749,7 +12756,7 @@ async function handleCallCore(name, args = {}, signal) {
     const roomTab = ROOM_LEASE_TOOLS.has(name) ? args.target?.tabId ?? (name === "close_tab" ? args.tabId : null) : null;
     const leaseTab = isRoomTab(roomTab) ? roomTab : null;
     const lockKey = leaseTab ? tabKey({ tabId: leaseTab }) : tabLockKey(name, args);
-    const run = routed ? () => routedTab(args) : () => handler(args);
+    const run = routed ? () => routedTab(args, routed === "confirmed" ? () => handler(args) : null) : () => handler(args);
     const call = () => callNotes.run(note, () => leaseTab ? withRoomLease(leaseTab, note, run, labeled?.label) : run());
     let result = await (lockKey ? withTabLock(lockKey, call) : call());
     // settle's page flag never reaches a caller (trusted paths and fill {fields} carry it too).
@@ -12809,6 +12816,15 @@ const FOCUS_ALLOW = "Allow for this session";
 // Being away grants nothing; the next call checks again.
 async function userAway() {
   try { return (await rt("userAway", {})) === true; } catch { return false; }
+}
+// Clients that confirm each tool call themselves, or that the user set to run
+// calls unconfirmed: either way the user's own yes covers the call, so a second
+// ask from perch would only repeat it. Names as each client sends them in
+// initialize; an unknown client keeps perch's ask.
+const CONFIRMING_CLIENTS = new Set(["claude-code", "gemini-cli-mcp-client"]);
+export function clientConfirms() {
+  const v = mcpServer && mcpServer.getClientVersion();
+  return !!v && CONFIRMING_CLIENTS.has(v.name);
 }
 async function askFocus(name, args, signal) {
   const s = mcpServer, caps = s && s.getClientCapabilities();

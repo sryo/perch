@@ -54,7 +54,7 @@ No `ready`: complete. Values: JSON. Keys: `name` (HTML name), `type`, `value` (p
 
 ## Trusted input
 
-`fill {trusted: true}` edits a plain input or textarea via the browser's editing command (trusted `input`, verified) in any tab, minimized too, no focus. `click {trusted: true}` reaches an on-screen window's shown tab (else `tab_not_visible`) without activating it or moving the cursor. So does `select {trusted: true}` on a control or option ignoring synthetic presses (`trusted`: what it clicked); other tabs, or a menu the click leaves shut: a filter typed into its own empty box (`"typed"`). Plain `click`: any tab; verify it. `raise: true` takes focus briefly (HID), cursor restored, once the user allows it (asked once): else `needs_focus`; offer a room or `loft`.
+`fill {trusted: true}` edits a plain input or textarea via the browser's editing command (trusted `input`, verified) in any tab, minimized too, no focus. `click {trusted: true}` reaches an on-screen window's shown tab (else `tab_not_visible`) without activating it or moving the cursor. So does `select {trusted: true}` on a control or option ignoring synthetic presses (`trusted`: what it clicked); other tabs, or a menu the click leaves shut: a filter typed into its own empty box (`"typed"`). Plain `click`: any tab; verify it. `raise: true` takes focus briefly (HID), cursor restored, once allowed (client or one ask): else `needs_focus`; offer a room or `loft`.
 
 `frames` rows carry no values; read a trusted click's `after`. `handoff` (sign-in, captcha) and `secure` rows won't click: they're the user's (`wait {user}` hands over). `frames_unreadable`: retry.
 

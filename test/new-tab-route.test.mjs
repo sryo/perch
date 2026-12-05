@@ -2,13 +2,16 @@
 // browser named) opens somewhere that takes no focus instead: a room registered
 // for the URL's origin, then a loft window, then any room. The result adds
 // `routed` and a `note`. A named browser, loft:false, from and label keep
-// needs_focus; so does a call with no route left. Only a route that made nothing
-// (no_browser) is followed by the next one.
+// needs_focus; so does a call with no route left, except under a client that
+// confirms each call itself. Only a route that made nothing (no_browser) is
+// followed by the next one.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, rooms, roomsReset } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, rooms, roomsReset, createServer } from "../server.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { makeRooms } from "./fakes/cdp-room.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
@@ -55,6 +58,7 @@ beforeEach((t) => {
   delete process.env.FAKE_LOFT;
   roomsReset({ home: join(home, "rooms") });
   focus.granted = false;
+  createServer();
   loft.wins.clear();
   loft.owned.clear();
   loft.winLoft.clear();
@@ -181,4 +185,34 @@ test("with the grant, the tab opens in the user's browser as before", async () =
   assert.equal(o.app, "Google Chrome");
   assert.equal(o.routed, undefined);
   assert.equal(o.note, undefined);
+});
+
+// A client that confirms each call itself covers the call, not an implicit raise:
+// a bare new_tab still takes a route first, and only with none left opens in the
+// user's browser instead of answering needs_focus.
+async function confirming() {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await createServer().connect(a);
+  const client = new Client({ name: "claude-code", version: "0" });
+  await client.connect(b);
+  return client;
+}
+
+test("under a confirming client, a bare new_tab is still routed, taking no focus", async () => {
+  holder();
+  const client = await confirming();
+  const { r, o } = await call({ url: "https://job.test/" });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.equal(o.routed, "loft");
+  assert.deepEqual(activations(), []);
+  await client.close();
+});
+
+test("under a confirming client, a bare new_tab with no route left opens in the user's browser", async () => {
+  const client = await confirming();
+  const { r, o } = await call({ url: "https://job.test/" });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.equal(o.app, "Google Chrome");
+  assert.equal(focus.granted, false);
+  await client.close();
 });
