@@ -53,6 +53,16 @@ test("elements, node lists, sets, maps and repeated objects come back readable",
   assert.equal((await ev("return 'plain'")).v, "plain");
 });
 
+test("an object two places share comes back whole in both; only a cycle is [seen]", async () => {
+  // Live: a capture's two borders shared one color object, the second came back "[seen]",
+  // and Figma refused the stroke (figma-cdp import).
+  onPage(`<p>x</p>`);
+  assert.deepEqual((await ev("const c = { r: 1 }; return { a: { color: c }, b: { color: c }, list: [c, c] }")).v,
+    { a: { color: { r: 1 } }, b: { color: { r: 1 } }, list: [{ r: 1 }, { r: 1 }] });
+  assert.deepEqual((await ev("const o = { n: 1, kids: [] }; o.kids.push({ up: o }); return o")).v, { n: 1, kids: [{ up: "[seen]" }] });
+  assert.deepEqual((await ev("const m = new Map([['a', 1]]); const o = { m, again: m }; return o")).v, { m: { a: 1 }, again: { a: 1 } });
+});
+
 test("the composed source is byte-identical across calls with the same script", async () => {
   const a = await composeEvalScript({ script: "document.title" }), b = await composeEvalScript({ script: "document.title" });
   assert.equal(a, b);

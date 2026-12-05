@@ -824,7 +824,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1597
+   "pageBytes": 1668
   },
   {
    "call": [
@@ -856,7 +856,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1718
+   "pageBytes": 1789
   },
   {
    "call": [
@@ -1523,7 +1523,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1142
+   "pageBytes": 1213
   },
   {
    "call": [
@@ -1546,7 +1546,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1131
+   "pageBytes": 1202
   },
   {
    "call": [
@@ -1569,7 +1569,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1121
+   "pageBytes": 1192
   }
  ],
  "eval_js: arc": [
@@ -1596,7 +1596,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1125
+   "pageBytes": 1196
   }
  ],
  "eval_js: safari": [
@@ -1621,7 +1621,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1125
+   "pageBytes": 1196
   }
  ],
  "eval_js: thrown error": [
@@ -1646,7 +1646,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1132
+   "pageBytes": 1203
   }
  ],
  "eval_js: syntax error": [
@@ -1671,7 +1671,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1113
+   "pageBytes": 1184
   }
  ],
  "eval_js: awaitPromise": [
@@ -1699,7 +1699,7 @@
     ]
    },
    "pageScripts": 2,
-   "pageBytes": 1609
+   "pageBytes": 1680
   },
   {
    "call": [
@@ -1726,7 +1726,7 @@
     ]
    },
    "pageScripts": 2,
-   "pageBytes": 1613
+   "pageBytes": 1684
   }
  ],
  "eval_js: timeout argument checks": [
@@ -1835,7 +1835,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1148
+   "pageBytes": 1219
   },
   {
    "call": [
@@ -1880,7 +1880,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 3119
+   "pageBytes": 3192
   }
  ],
  "eval_js: world main with ref is refused": [
@@ -1950,7 +1950,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 2091
+   "pageBytes": 2162
   },
   {
    "call": [
@@ -1994,7 +1994,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 2091
+   "pageBytes": 2162
   }
  ],
  "eval_js: frame ref refused": [
@@ -2976,7 +2976,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1219
+   "pageBytes": 1290
   },
   {
    "call": [
@@ -3043,7 +3043,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1307
+   "pageBytes": 1378
   },
   {
    "call": [
@@ -3319,7 +3319,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 5900
+   "pageBytes": 5971
   },
   {
    "call": [
@@ -3899,7 +3899,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1120
+   "pageBytes": 1191
   }
  ],
  "click: disabled refused": [
@@ -4597,7 +4597,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1135
+   "pageBytes": 1206
   }
  ],
  "press: a prevented key, and the body": [
@@ -4646,7 +4646,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1144
+   "pageBytes": 1215
   },
   {
    "call": [
@@ -6489,7 +6489,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1160
+   "pageBytes": 1231
   },
   {
    "call": [
@@ -7271,7 +7271,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1113
+   "pageBytes": 1184
   },
   {
    "call": [
@@ -7473,7 +7473,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1113
+   "pageBytes": 1184
   }
  ],
  "errors: permission messages": [
@@ -7503,7 +7503,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 1113
+   "pageBytes": 1184
   },
   {
    "call": [

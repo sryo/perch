@@ -4879,15 +4879,17 @@ async function watchDialogs(target, lane, run, signal) {
 const ERROR_SHAPE = `function(e){return {__perch_error:(e&&e.message)?e.message:String(e),__perch_error_name:(e&&e.name)||'Error',__perch_error_stack_head:(e&&e.stack)?String(e.stack).split('\\n').slice(0,2).join(' | ').slice(0,300):null}}`;
 
 // The script's value as JSON can carry it: an element as `<tag#id.class name=n> text`,
-// a NodeList, HTMLCollection or Set as an array, a Map as an object, an object
-// met again as "[seen]" (a cycle would otherwise throw).
+// a NodeList, HTMLCollection or Set as an array, a Map as an object, and an object
+// inside itself as "[seen]" (a cycle would otherwise throw). `s` holds the ancestors
+// of the value being written (popped back to its holder, `this`), so an object two
+// places share comes back whole in both.
 // eval_js's wrappers apply it to the value (shape); other page calls never do.
-const EVAL_SHAPE = `function(v){if(!v||typeof v!=="object"||typeof v.then==="function")return v;var s=new WeakSet(),t=Object.prototype.toString;` +
-  `return JSON.parse(JSON.stringify(v,function(k,x){if(!x||typeof x!=="object")return x;if(s.has(x))return "[seen]";s.add(x);` +
+const EVAL_SHAPE = `function(v){if(!v||typeof v!=="object"||typeof v.then==="function")return v;var s=[],t=Object.prototype.toString;` +
+  `return JSON.parse(JSON.stringify(v,function(k,x){if(!x||typeof x!=="object")return x;while(s.length&&s[s.length-1]!==this)s.pop();if(s.indexOf(x)>=0)return "[seen]";s.push(x);` +
   `if(x.nodeType===1){var c=typeof x.className==="string"&&x.className.trim(),n=x.getAttribute("name"),w=(x.textContent||"").replace(/\\s+/g," ").trim().slice(0,80);` +
   `return "<"+x.tagName.toLowerCase()+(x.id?"#"+x.id:"")+(c?"."+c.split(/\\s+/).join("."):"")+(n?" name="+n:"")+">"+(w?" "+w:"")}` +
-  `if(x.nodeType)return x.nodeName;var y=t.call(x);if(y==="[object Map]")return Object.fromEntries(x);` +
-  `if(y==="[object Set]"||y==="[object NodeList]"||y==="[object HTMLCollection]")return Array.from(x);return x}))}`;
+  `if(x.nodeType)return x.nodeName;var y=t.call(x);` +
+  `if(y==="[object Map]"||y==="[object Set]"||y==="[object NodeList]"||y==="[object HTMLCollection]"){var o=y==="[object Map]"?Object.fromEntries(x):Array.from(x);s.push(o);return o}return x}))}`;
 // The newline before `})` keeps a trailing `// comment` in user code from eating the wrapper.
 export function buildEvalWrapper(js, shape = false) {
   return `(function(){var __E=${ERROR_SHAPE};try{var __r=(function(){${js}\n})();return JSON.stringify(__r===undefined?null:${shape ? `(${EVAL_SHAPE})(__r)` : "__r"})}catch(e){return JSON.stringify(__E(e))}})()`;
