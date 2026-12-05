@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { handleCall, rooms, roomsReset, roomHint, roomsCli, roomLeaseHeld, JXA_PRELUDE, DAEMONS } from "../server.js";
+import { handleCall, rooms, roomsReset, roomShotWait, roomHint, roomsCli, roomLeaseHeld, JXA_PRELUDE, DAEMONS } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { makeRooms } from "./fakes/cdp-room.mjs";
 
@@ -321,6 +321,29 @@ test("screenshot captures the room's tab over CDP", async () => {
   const img = r.content.find((c) => c.type === "image");
   assert.equal(img.mimeType, "image/png");
   assert.equal(R.room("work").shot.format, "png");
+});
+
+// Mid-navigation (a reload) Chrome may never answer Page.captureScreenshot, or say
+// the session isn't attached; live, a screenshot then hung 30s and failed.
+test("C1 a capture that gets no reply mid-navigation is tried once more, without the 30s wait", async () => {
+  use();
+  roomShotWait.ms = 150;
+  try {
+    for (const f of ["silent", "detached"]) {
+      R.room("work").shotFails = [f];
+      const t0 = Date.now();
+      const r = await handleCall("screenshot", { target: tab() });
+      assert.equal(r.isError, undefined, r.content?.[0]?.text);
+      assert.ok(r.content.find((c) => c.type === "image"), f);
+      assert.ok(Date.now() - t0 < 2000, `${f}: took ${Date.now() - t0}ms`);
+    }
+    R.room("work").shotFails = ["silent", "silent"];
+    const t0 = Date.now();
+    const r = await handleCall("screenshot", { target: tab() });
+    assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0}ms`);
+    const text = r.content[0].text;
+    assert.match(text, /^(error: )?timeout: screenshot: the page sent no frame within 0\.2s, twice; it may be loading; wait \{for:"load"\}, then call again; nothing was captured/);
+  } finally { roomShotWait.ms = 5000; }
 });
 
 // A room's page has its own scheme (the Mac's when the room started), so its screenshot

@@ -151,6 +151,10 @@ class FakeRoom {
         return ok();
       }
       case "Page.captureScreenshot": {
+        // shotFails: what the next captures do mid-navigation: "silent" (no reply) or "detached".
+        const f = this.shotFails && this.shotFails.shift();
+        if (f === "silent") return;
+        if (f === "detached") return err("Not attached to an active page");
         // A 2x1 PNG's header is enough for perch's imageDims.
         const png = Buffer.alloc(33); png.writeUInt32BE(0x89504e47, 0); png.writeUInt32BE(params.clip ? Math.round(params.clip.width) : 1440, 16); png.writeUInt32BE(params.clip ? Math.round(params.clip.height) : 900, 20);
         this.shot = params;

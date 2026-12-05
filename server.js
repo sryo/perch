@@ -5631,6 +5631,7 @@ const roomArmFault = (tool, v) => ({ ok: false, error: `${tool}: the page script
 const roomCheckFault = (tool, v) => `${tool}: the ${tool === "press" ? "key" : "click"} was sent; the page script failed checking it (${roomFault(v)}); outcome unverified`;
 // The tab is shown inside the room (no window of the user's moves) so it paints
 // for a screenshot and takes input like a foreground tab.
+export const roomShotWait = { ms: 5000 };
 const roomShow = (t) => t.conn.send("Target.activateTarget", { targetId: t.targetId });
 // Answers what the trusted recorder saw at the press, read before the release:
 // a link's click navigates on release, and the check after it would read the
@@ -6118,7 +6119,19 @@ const ROOM_FNS = {
       if (c.moved) await roomPoll(t, a.painted, 500, 25, false, (v) => !v || v.painted || v.gone || v.token !== c.token);
       clip = { x: c.x, y: c.y, width: c.w, height: c.h, scale: a.maxWidth > 0 && Math.max(c.w, c.h) > a.maxWidth ? a.maxWidth / Math.max(c.w, c.h) : 1 };
     }
-    const cap = (extra) => t.conn.send("Page.captureScreenshot", { format, ...(format === "jpeg" && { quality: 80 }), ...extra }, t.S.id);
+    // Mid-navigation Chrome may never answer a capture, or say the page isn't
+    // attached; so a capture waits roomShotWait.ms, and is sent once more after that.
+    const send = (extra) => t.conn.send("Page.captureScreenshot", { format, ...(format === "jpeg" && { quality: 80 }), ...extra }, t.S.id, roomShotWait.ms);
+    const cap = async (extra) => {
+      try { return await send(extra); } catch (e) {
+        if (!e.noReply && !/Not attached to an active page/.test(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(300, roomShotWait.ms)));
+        try { return await send(extra); } catch (e2) {
+          if (!e2.noReply && !/Not attached to an active page/.test(e2.message)) throw e2;
+          throw new Error(`timeout: screenshot: the page sent no frame within ${Math.round(roomShotWait.ms / 100) / 10}s, twice; it may be loading; wait {for:"load"}, then call again; nothing was captured`);
+        }
+      }
+    };
     let data;
     try {
       ({ data } = await cap(clip ? { clip } : {}));
