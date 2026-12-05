@@ -5525,7 +5525,10 @@ async function roomMemory(name) {
     return m && Number.isFinite(m.totalMb) && Number.isFinite(m.availableMb) ? m : null;
   } catch { return null; }
 }
-const roomPages = async (conn) => (await conn.send("Target.getTargets")).targetInfos.filter((x) => x.type === "page");
+// Chrome's own UI (the omnibox popup, chrome://<x>.top-chrome/) is a "page" target
+// too since Chrome 156; it is no tab, and a screenshot of it is a 16px strip.
+const CHROME_UI = /^chrome:\/\/[^/]*\.top-chrome\//;
+const roomPages = async (conn) => (await conn.send("Target.getTargets")).targetInfos.filter((x) => x.type === "page" && !CHROME_UI.test(x.url || ""));
 
 // Page JS in perch's isolated world. A world lost to a navigation is made again
 // and the script sent again: a world that's gone ran nothing.
@@ -12764,6 +12767,10 @@ async function handleCallCore(name, args = {}, signal) {
     args = normPatterns(args);
     if (args.app != null) args = { ...args, app: matchApp(args.app) };
     if (args.target && args.target.app != null) args = { ...args, target: { ...args.target, app: matchApp(args.target.app) } };
+    // Only list_tabs and new_tab take a top-level app; elsewhere a room's name in it
+    // was dropped and the call ran on the user's frontmost browser.
+    const bareRoom = name !== "list_tabs" && name !== "new_tab" && ROOM_APP.exec(String(args.app ?? ""));
+    if (bareRoom && !isRoomTab(args.target?.tabId) && !isRoomTab(args.tabId)) throw new Error(`bad_args: ${name} on a room needs target.tabId, a room:<name>:<id> handle from list_tabs {app:"${bareRoom[1] ? "room:" + bareRoom[1] : "room"}"}`);
     let routed = false;
     if (movesFocus(name, args) && !focus.granted) {
       // A confirming client's yes covers the focus move a call names; a bare
