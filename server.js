@@ -3790,18 +3790,24 @@ function jxaRuntime(BROWSERS, HANG) {
       return out;
     },
     // A window handed to the user: onto the main display, inset from its corner and no
-    // bigger than it, behind the app in front. Setting bounds raises nothing.
+    // bigger than it, behind the app in front. Setting bounds raises nothing. With
+    // a.hold (the handoff loft's display) it waits there instead, for that loft's
+    // holder to bring every window over at once by taking the loft down.
     loftHandOff(a) {
       if (!alive(a.app)) return { moved: false };
-      let main = null;
-      try { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; main = { w: Number(f.size.width), h: Number(f.size.height) }; } catch (e) {}
-      if (!main) return { moved: false };
+      let R = null;
+      try {
+        if (a.hold != null) R = loftRect({ displayId: a.hold });
+        else { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; R = { x: 0, y: 0, w: Number(f.size.width), h: Number(f.size.height) }; }
+      } catch (e) {}
+      if (!R) return { moved: false };
       try {
         const w = app(a.app).windows.byId(Number(a.id)), b = w.bounds();
-        const W = Math.min(b.width, main.w - 120), H = Math.min(b.height, main.h - 120);
-        w.bounds = { x: 60, y: 60, width: W, height: H };
+        const W = Math.min(b.width, R.w - 120), H = Math.min(b.height, R.h - 120);
+        w.bounds = { x: R.x + 60, y: R.y + 60, width: W, height: H };
         const n = w.bounds();
-        return { moved: n.x >= 0 && n.y >= 0 && n.x + n.width <= main.w && n.y + n.height <= main.h };
+        const on = n.x >= R.x && n.y >= R.y && n.x + n.width <= R.x + R.w && n.y + n.height <= R.y + R.h;
+        return a.hold != null ? { held: on } : { moved: on };
       } catch (e) { return { moved: false }; }
     },
     screenState() { return { locked: sessionLocked(), asleep: displayAsleep() }; },
@@ -11373,8 +11379,13 @@ async function handOff(tabId) {
   const key = loft.tabWin.get(tabId);
   if (!key) return { handed: tabId };
   const [app, id] = key.split("\0");
+  // A handoff loft up (its holder, e.g. a batch of jobs, brings the windows over
+  // when it takes it down): the window waits there. Else, or if it won't go there,
+  // it goes to the user's display now.
+  const hold = loftHolder("handoff");
   let r = { moved: false };
-  try { r = await rt("loftHandOff", { app, id }); } catch {}
+  if (hold) { try { r = await rt("loftHandOff", { app, id, hold: hold.displayId }); } catch {} }
+  if (!r.held) { try { r = await rt("loftHandOff", { app, id }); } catch {} }
   const ids = loft.wins.get(app);
   if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
   for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
@@ -11382,7 +11393,7 @@ async function handOff(tabId) {
   const lid = loft.winLoft.get(key);
   if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
   loftIdleArm(0);
-  return { handed: tabId, moved: !!r.moved };
+  return r.held ? { handed: tabId, held: "handoff" } : { handed: tabId, moved: !!r.moved };
 }
 
 const MIME_BY_EXT = {

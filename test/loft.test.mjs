@@ -497,6 +497,26 @@ test("S7 notify {tabId} hands a loft window to the user: moved onto their displa
   assert.deepEqual(activations(), []);
 });
 
+test("S9 with a handoff loft up, notify {tabId} leaves the window waiting there for that loft's holder, never on the user's display", async () => {
+  const runs = sized();
+  const HOLD = { id: 83, x: 8000, y: 0, w: 1600, h: 1000, vendor: 0x6c66, product: 0x7466 };
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED, HOLD] });
+  world.state.screens = [{ x: 0, y: 0, w: 1710, h: 1107 }];
+  named("handoff", { displayId: 83, x: 8000, y: 0, w: 1600, h: 1000 });
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  const post = deps.post;
+  deps.post = async () => {};
+  let given;
+  try { ({ o: given } = await call("notify", { message: "Ready: review and submit", tabId: o.tabId })); } finally { deps.post = post; }
+  assert.deepEqual(given, { ok: true, handed: o.tabId, held: "handoff" });
+  assert.deepEqual(world.log.filter(([k]) => k === "bounds").at(-1), ["bounds", "Google Chrome", 901, { x: 8060, y: 60, width: 1280, height: 800 }]);
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+  assert.equal(loft.wins.size, 0, "perch forgets the window");
+  await loftShutdown();
+  assert.deepEqual(closedWins(), [], "exiting closes nothing waiting there");
+  assert.deepEqual(activations(), []);
+});
+
 test("S5 calls for one size at once each get their own loft, and every one goes with its window", async () => {
   const runs = sized();
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
