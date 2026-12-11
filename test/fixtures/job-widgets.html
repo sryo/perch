@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>perch job widgets</title>
+<!-- Widgets agents met on job forms (see test/learn-clusters.test.mjs), for
+     scripts/job-widgets-live.mjs: a plain-button country popover with a search
+     box, a react-select v3 whose options carry no role, a masked phone input,
+     Workday-style date rows whose month re-renders empty once, and a skills box
+     that re-renders its input. -->
+<style>body{font:14px system-ui;margin:24px}.rel{position:relative;display:inline-block}.pop{position:absolute;top:100%;left:0;background:#fff;border:1px solid #999;padding:4px;z-index:2}.pop button{display:block;width:100%;text-align:left}.hr-select__control{border:1px solid #999;width:220px;padding:4px}.hr-select__menu{border:1px solid #999;width:220px}.hr-select__option{padding:4px}label{display:block;margin:8px 0}</style>
+<form onsubmit="return false">
+  <label>Nombre completo <input id=name></label>
+  <div><span class=rel><button type=button id=code>Código de país</button></span> <input type=tel id=tel aria-label=Phone></div>
+  <label id=lc>País</label><span class=rel><button type=button id=country aria-labelledby=lc>Selecciona un país...</button></span>
+  <label for=type_doc>Tipo de documento</label>
+  <div class=hr-select-container><div class=hr-select__control><div class=hr-select__value-container><div class=hr-select__placeholder>Seleccione una opción</div><input id=type_doc readonly tabindex=0 aria-autocomplete=list value=""></div></div></div>
+  <input type=hidden name=type_doc>
+  <div role=group aria-label="From 1"><input id=m1 role=spinbutton aria-label=Month> / <input id=y1 role=spinbutton aria-label=Year></div>
+  <div role=group aria-label="From 2"><input id=m2 role=spinbutton aria-label=Month> / <input id=y2 role=spinbutton aria-label=Year></div>
+  <div id=skills><label for=sk>Type to Add Skills</label><input id=sk></div>
+</form>
+<script>
+const COUNTRIES = [["🇦🇷", "Argentina", "+54"], ["🇧🇴", "Bolivia", "+591"], ["🇧🇷", "Brasil", "+55"], ["🇨🇦", "Canadá", "+1"], ["🇨🇱", "Chile", "+56"],
+  ["🇨🇴", "Colombia", "+57"], ["🇳🇱", "Países Bajos", "+31"], ["🇺🇾", "Uruguay", "+598"]];
+function popover(btn, withCode, shown) {
+  let pop = null;
+  const close = () => { if (pop) { pop.remove(); pop = null; } };
+  function render(q) {
+    const list = pop.querySelector(".list");
+    const hits = COUNTRIES.filter((c) => !q || (c[1] + " " + c[2]).toLowerCase().includes(q.toLowerCase()));
+    list.innerHTML = "";
+    (q ? hits : hits.slice(0, 5)).forEach((c) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c[0] + " " + c[1] + (withCode ? " " + c[2] : "");
+      b.addEventListener("click", () => { btn.textContent = shown(c); close(); });
+      list.appendChild(b);
+    });
+  }
+  btn.addEventListener("click", () => {
+    if (pop) return close();
+    pop = document.createElement("div");
+    pop.className = "pop";
+    pop.innerHTML = '<input placeholder="' + (withCode ? "País o código..." : "Buscar país...") + '"><div class=list></div>';
+    btn.parentElement.appendChild(pop);
+    const box = pop.querySelector("input");
+    box.addEventListener("input", () => render(box.value));
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    render("");
+    box.focus();
+  });
+}
+popover(document.getElementById("code"), true, (c) => c[0] + " " + c[2]);
+popover(document.getElementById("country"), false, (c) => c[0] + " " + c[1]);
+
+const ctl = document.querySelector(".hr-select__control");
+let menu = null;
+const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
+ctl.addEventListener("mousedown", () => {
+  if (menu) return closeMenu();
+  menu = document.createElement("div");
+  menu.className = "hr-select__menu";
+  menu.innerHTML = '<div class="hr-select__menu-list">' + ["DNI", "Pasaporte", "Cédula"].map((t, i) => '<div class="hr-select__option" id="react-select-3-option-' + i + '" tabindex=-1>' + t + "</div>").join("") + "</div>";
+  ctl.parentElement.appendChild(menu);
+  menu.querySelectorAll(".hr-select__option").forEach((o) => o.addEventListener("click", () => {
+    const ph = document.querySelector(".hr-select__placeholder, .hr-select__single-value");
+    ph.className = "hr-select__single-value";
+    ph.textContent = o.textContent;
+    document.querySelector("input[name=type_doc]").value = o.textContent;
+    closeMenu();
+  }));
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+
+const tel = document.getElementById("tel");
+tel.addEventListener("input", () => { const d = tel.value.replace(/\D/g, ""); if (d.length > 4) tel.value = "+" + d.slice(0, 2) + " (" + d.slice(2, 4) + ") " + d.slice(4); });
+
+let once = false;
+document.getElementById("y2").addEventListener("input", () => { if (!once) { once = true; document.getElementById("m2").value = ""; } });
+
+window.rerenderSkills = () => { const s = document.getElementById("sk"); s.replaceWith(s.cloneNode()); };
+</script>

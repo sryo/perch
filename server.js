@@ -888,6 +888,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // A step with side effects (opening, typing, pressing) is never sent twice: a
   // dropped reply may mean it ran and the page is leaving.
   const MAY_HAVE_RUN = "; it may have run, and the page may be navigating; retry after checking the page";
+  const NAV_SPLIT = "; don't await across a click that navigates: click, then wait {url} or wait {quiet}, then read in a new call";
   // A step may run long synchronously (a click handler, a picker opening), and a
   // loaded machine answers late; a step's dropped reply costs at most this.
   const STEP_EXEC_SECS = 5;
@@ -3520,7 +3521,7 @@ function jxaRuntime(BROWSERS, HANG) {
         }
         v = r.value;
       }
-      if (v.__perch_gone) throw new Error("timeout: eval_js (" + what + ") lost its result before " + (main ? "it" : "the promise") + " settled" + MAY_HAVE_RUN);
+      if (v.__perch_gone) throw new Error("timeout: eval_js (" + what + ") lost its result before " + (main ? "it" : "the promise") + " settled" + MAY_HAVE_RUN + NAV_SPLIT);
       if (v.__perch_blocked) throw new Error("tab_not_scriptable: eval_js world:\"main\" can't run on this page: " + (MW_BLOCKED[v.__perch_blocked] || MW_BLOCKED.csp) + "; nothing ran");
       if (!main || v.p == null) return "i" + JSON.stringify(v);
       const parts = [v.p];
@@ -5622,7 +5623,7 @@ async function roomEval(js, target, { main, awaitPromise, timeout, shape }) {
     } catch (e) {
       if (e.noReply) throw new Error(`timeout: eval_js (${what}) timed out after ${timeout}ms; the code ran and may still be running, so check the page before running it again`);
       if (/Cannot find context/i.test(e.message) && i < 2) { t.S.ctx = null; continue; }
-      if (/context was destroyed|Inspected target navigated/i.test(e.message)) throw new Error(`timeout: eval_js (${what}) lost its result before ${main ? "it" : "the promise"} settled${ROOM_MAY_HAVE_RUN}`);
+      if (/context was destroyed|Inspected target navigated/i.test(e.message)) throw new Error(`timeout: eval_js (${what}) lost its result before ${main ? "it" : "the promise"} settled${ROOM_MAY_HAVE_RUN}; don't await across a click that navigates: click, then wait {url} or wait {quiet}, then read in a new call`);
       throw e;
     }
   }
@@ -6635,8 +6636,8 @@ function loftIdleArm(delta, tab) {
 }
 // Closes the loft windows named by key (app NUL id; every one when not given) and
 // downs the lofts perch made for them.
-export async function loftIdleClose(keys) {
-  if (loftIdle.busy > 0 || !loft.wins.size) return;
+export async function loftIdleClose(keys, force = false) {
+  if ((loftIdle.busy > 0 && !force) || !loft.wins.size) return;
   const arg = loftArg();
   if (keys) {
     const want = new Set(keys);
@@ -6654,6 +6655,12 @@ export async function loftIdleClose(keys) {
     for (const [tab, k] of loft.tabWin) if (k === key) { loft.tabWin.delete(tab); if (closed) loftIdle.closed.add(tab); }
   }
   for (const lid of lofts) await loftRelease(lid);
+}
+// perch exiting downs every loft it owns (loft's --owner), and a window still on
+// one would land on the user's display: its loft windows close first, even mid-call.
+export async function loftShutdown() {
+  try { await loftIdleClose(undefined, true); } catch {}
+  for (const id of [...loft.owned]) await loftRelease(id);
 }
 const loftHome = () => process.env.LOFT_HOME || join(homedir(), "Library", "Application Support", "loft");
 export function loftHolder(id = "default") {
@@ -7757,10 +7764,17 @@ function ownOptions(s) {
     lists.forEach(function (m) { if (!s.input && !s.filter) s.filter = popSearch(m, lists, opts); });
     return opts;
   }
+  // react-select's options: by id from its input's, then (v3 gives them no
+  // role) by its class prefix inside the control's own container.
   const rs = s.input && /^(react-select-.+)-input$/.exec(s.input.id);
   if (rs) {
-    const byId = within(document).filter(function (o) { return o.id.indexOf(rs[1] + "-option-") === 0; });
+    const byId = Array.from(document.querySelectorAll('[id^="' + rs[1] + '-option-"]')).filter(vis);
     if (byId.length) return byId;
+  }
+  const rc = s.ctl.closest && s.ctl.closest("[class*=__control]"), pre = rc && /(?:^|\s)([\w-]+)__control(?:\s|$)/.exec(rc.className);
+  if (pre && rc.parentElement) {
+    const byCls = Array.from(rc.parentElement.querySelectorAll("." + pre[1] + "__option")).filter(vis);
+    if (byCls.length) return byCls;
   }
   for (let p = s.box.parentElement, i = 0; p && p !== document.body && i < 3; p = p.parentElement, i++) {
     const others = Array.from(p.querySelectorAll("select, input:not([type=hidden]), [role=combobox], [aria-haspopup]")).some(function (c) { return !mine(s, c) && !c.closest(OPT); });
@@ -7772,8 +7786,33 @@ function ownOptions(s) {
   const fresh = within(document).filter(function (o) { return s.before.indexOf(o) < 0; });
   if (fresh.length && !s.pop) s.pop = fresh[0].closest("[data-radix-popper-content-wrapper], [cmdk-root], [role=dialog]");
   if (s.pop && !s.input && !s.filter) s.filter = popSearch(s.pop, [], fresh);
-  return fresh;
+  return fresh.length ? fresh : btnPop(s);
 }
+// A plain button that opened a search box with plain buttons beside it (no
+// roles anywhere): the box's nearest wrapper, at most 3 up and apart from the
+// control, holding two or more buttons and no other field. Its buttons are the
+// options, and the box filters them.
+function btnPop(s) {
+  if (!/^(BUTTON|A)$/.test(s.ctl.tagName) && attr(s.ctl, "role") !== "button") return [];
+  if (!s.btnRoot || !s.btnRoot.isConnected) {
+    s.btnRoot = null;
+    const boxes = Array.from(document.querySelectorAll("input")).filter(function (i) {
+      return /^(text|search)$/.test(i.type) && vis(i) && (s.beforeIn || []).indexOf(i) < 0 && !mine(s, i);
+    });
+    boxes.some(function (b) {
+      for (let p = b.parentElement, k = 0; p && p !== document.body && k < 3 && !p.contains(s.ctl); p = p.parentElement, k++) {
+        if (Array.from(p.querySelectorAll("input, select, textarea")).some(function (f) { return f !== b && vis(f); })) return false;
+        if (btnsIn(p).length >= 2) { s.btnRoot = p; s.btnBox = b; return true; }
+      }
+      return false;
+    });
+    if (!s.btnRoot) return [];
+  }
+  if (!s.pop) s.pop = s.btnRoot;
+  if (!s.input && !s.filter) s.filter = s.btnBox;
+  return btnsIn(s.btnRoot);
+}
+function btnsIn(root) { return Array.from(root.querySelectorAll("button, [role=button]")).filter(function (b) { return vis(b) && textOf(b).trim(); }); }
 // A popup's own search box, empty: cmdk's, one inside a Radix popper or cmdk root,
 // or a combobox/searchbox naming the list select picks from (one of lists, or one
 // holding opts). Never another field of a form.
@@ -9420,6 +9459,8 @@ if (e.ok && ta) {
 // as 6). A widget that commits on focusout (a date part) takes the value only
 // once focus leaves it.
 if (e.trusted && (el.type === "number" || attr(el, "role") === "spinbutton") && /\d/.test(e.value) && +e.value === +A.text) e.ok = true;
+// A phone mask that reformats the same digits holds them (plain fill's rule).
+if (e.trusted && sameNumber(e.value, A.text)) e.ok = true;
 if (e.ok) { el.blur(); e.value = String(el.value || ""); }
 const ff = A.held && e.ok && window.__perch_ff;
 if (ff) {
@@ -10237,6 +10278,7 @@ document.querySelectorAll("[role=combobox][aria-expanded=true], [aria-haspopup][
   if (document.activeElement === o && o.blur) o.blur();
 });
 s.before = Array.from(document.querySelectorAll(OPT)).filter(vis);
+s.beforeIn = Array.from(document.querySelectorAll("input")).filter(vis);
 // A press on an open react-select closes it, so an open menu is used as is.
 const open = [ctl, input].some(function (e) { return attr(e, "aria-expanded") === "true"; }) || ownOptions(s).length > 0;
 if (!open) {
@@ -10507,6 +10549,8 @@ const has = function (t) { return s.multi ? norm(t).indexOf(s.pickedN) >= 0 : as
 // (if any) moved too, and when a live region naming a selection names no other
 // option.
 const partOf = function (n) {
+  // A flag before the detail ("🇦🇷 +54") is the pick's too.
+  n = n.replace(/^[\p{Regional_Indicator}\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, "");
   if (s.multi || !s.pickedN || !n || n.length > 12 || (s.was || []).indexOf(n) >= 0 || (s.others || []).indexOf(n) >= 0) return false;
   const bare = function (b) { return b.replace(/^[(\[]\s*|\s*[)\]]$/g, ""); };
   const bits = function (t) { return t.split(/\s+(?=[+(\[\d])|\s+[-|\/\u00b7\u2022]\s+/).slice(1).map(bare); };
@@ -11056,7 +11100,7 @@ st.moves = [];
 return A.reset || !moves.length ? null : { moves: moves };
 `,
 
-  trusted_fill_background: TOK_LIB + TYPEAHEAD_LIB + EDIT_LIB + TA_OWN_LIB + TRUSTED_FILL_BG,
+  trusted_fill_background: TOK_LIB + TYPEAHEAD_LIB + HOLDS_LIB + EDIT_LIB + TA_OWN_LIB + TRUSTED_FILL_BG,
   trusted_fill_background_label: TRUSTED_LABEL_LIB + EDIT_LIB + TA_OWN_LIB + TRUSTED_FILL_BG,
 
   // hit: the mousedown landed on the element (a click by point: on the page, at
@@ -12023,7 +12067,7 @@ function validateFields(fields) {
 
 // Native fields go in page passes; each custom combobox in between goes
 // through `select`, so the whole form is one tool call and stays in order.
-async function fillFields(fields, target, only) {
+async function fillFields(fields, target, only, again = true) {
   validateFields(fields);
   const A = fields.map(({ ref, selector, label_pattern, text, checked, option, trusted }) =>
     ({ ref, selector, label_pattern, text: text == null ? text : String(text), checked, option: option == null ? option : Array.isArray(option) ? option.map(String) : String(option), ...(trusted ? { trusted } : {}) }));
@@ -12107,7 +12151,7 @@ async function fillFields(fields, target, only) {
     });
     if (halted) return halted;
     results.push(f.trusted ? { kind: "plain", ...pageFault(s, "plain", "fill") }
-      : s && s.__perch_ref_miss ? { ok: false, kind: "select", error: `ref ${s.ref} is stale or unknown; call accessibility_snapshot again` }
+      : s && s.__perch_ref_miss ? { ok: false, kind: "select", error: staleRef(s.ref) }
       : { kind: "select", ...pageFault(s, "select") });
     from = r.defer + 1;
   }
@@ -12143,6 +12187,16 @@ async function fillFields(fields, target, only) {
       form = x.form;
       if (x.fr) await settle(x);
     }
+  }
+  // A date part emptied between passes with no field to blame (Workday
+  // re-renders a date row) gets one more write after the batch; one emptied
+  // again keeps its error.
+  const cleared = again && !warning ? results.map((x, i) => i).filter((i) => results[i].ok === false && results[i].kept === "" && !results[i].reverted && fields[i].text != null &&
+    /^spinbutton /.test(results[i].el) && /was cleared after a later field changed; fill it again$/.test(results[i].error)) : [];
+  if (cleared.length) {
+    const r = await fillFields(cleared.map((i) => fields[i]), target, only, false).catch(() => null);
+    if (r && Array.isArray(r.results)) cleared.forEach((i, k) => { if (r.results[k] && r.results[k].ok === true) results[i] = { ...r.results[k], refilled: true }; });
+    if (r && r.form) form = r.form;
   }
   return { ok: results.every((x) => x.ok === true), results, ...counts(), ...(warning ? { warning } : {}), ...(form ? { form } : {}) };
 }
@@ -12596,6 +12650,46 @@ function trimStackHead(e) {
   return h.startsWith(lead + " | ") ? { ...e, __perch_error_stack_head: h.slice(lead.length + 3).trim() } : e;
 }
 
+// A stale ref's error, then, when this server's snapshot of the tab showed the
+// ref, a label_pattern that finds it again by the name it had (refNamed).
+function staleRef(ref) { return `ref ${ref} is stale or unknown; call accessibility_snapshot again`; }
+function staleHint(was) {
+  const m = typeof was === "string" && /^(\S+) (".*")$/.exec(was);
+  let name = "";
+  try { name = m ? String(JSON.parse(m[2])) : ""; } catch { name = ""; }
+  const cut = /\u2026$/.test(name), core = name.replace(/\u2026$/, "").trim();
+  if (!core) return "";
+  const pat = "^" + core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (cut ? "" : "$");
+  return `, or retry by its name with label_pattern:${JSON.stringify(pat)} (it was ${m[1]} ${m[2]})`;
+}
+
+// The role and name each snapshot row showed, by tab and ref, kept in Node from
+// the text the agent was given: a stale ref's error names it with no page call.
+const refNames = new Map(), REF_NAMES_MAX = 4000;
+const SNAP_ROW = /^(\S+) (\S+) ("(?:[^"\\]|\\.)*")(.*)$/gm;
+function refNamed(name, args, result) {
+  const tab = (args && args.target && args.target.tabId) || "";
+  if (name === "accessibility_snapshot" && typeof result === "string") {
+    for (const m of result.matchAll(SNAP_ROW)) {
+      // label_pattern never reaches into a frame, so a frame's row gets no hint.
+      if (/ frame=/.test(m[4])) continue;
+      const k = tab + "|" + m[1];
+      refNames.delete(k);
+      refNames.set(k, m[2] + " " + m[3]);
+    }
+    for (const k of refNames.keys()) { if (refNames.size <= REF_NAMES_MAX) break; refNames.delete(k); }
+    return result;
+  }
+  if (!result || typeof result !== "object") return result;
+  if (result.__perch_ref_miss) { const was = refNames.get(tab + "|" + result.ref); return was ? { ...result, was } : result; }
+  if (!Array.isArray(result.results)) return result;
+  const STALE = /^ref (\S+) is stale or unknown; call accessibility_snapshot again$/;
+  return { ...result, results: result.results.map((x) => {
+    const m = x && typeof x.error === "string" && STALE.exec(x.error), was = m && refNames.get(tab + "|" + m[1]);
+    return was ? { ...x, error: x.error + staleHint(was) } : x;
+  }) };
+}
+
 export function formatResult(result) {
   if (result && result.__image) {
     const content = [{ type: "image", data: result.data, mimeType: result.mimeType }];
@@ -12603,7 +12697,7 @@ export function formatResult(result) {
     return { content };
   }
   if (result && typeof result === "object" && result.__perch_ref_miss) {
-    return { content: [{ type: "text", text: `error: ref ${result.ref} is stale or unknown; call accessibility_snapshot again (refs die on re-snapshot and navigation)` }], isError: true };
+    return { content: [{ type: "text", text: `error: ${staleRef(result.ref)} (refs die on re-snapshot and navigation)${staleHint(result.was)}` }], isError: true };
   }
   if (result && typeof result === "object" && result.__perch_error !== undefined) {
     return { content: [{ type: "text", text: JSON.stringify(trimStackHead(result)) }], isError: true };
@@ -12871,6 +12965,7 @@ async function handleCallCore(name, args = {}, signal) {
       for (const [shown, p] of note.refs.toPage) if (p === String(result.ref)) result = { ...result, ref: shown };
     }
     if (name !== "eval_js" && result && typeof result === "object" && !Array.isArray(result) && result.__perch_error != null) result = scriptFault(name, result, args);
+    result = refNamed(name, args, result);
     const issued = new Set(issuedHandles(name, result));
     if (note.counts) keepCounts(note.counts, (h) => issued.has(h) || (note.stamped && note.stamped.has(h)));
     for (const t of issued) {
@@ -12886,7 +12981,7 @@ async function handleCallCore(name, args = {}, signal) {
     if (e && typeof e.message === "string" && e.message.includes(LATE_HELD) && note && note.late && note.late.found) {
       return formatResult({ ok: false, error: `nothing ${name === "press" ? "pressed" : "clicked"}: ${LATE_HOLD_WHY}`, late: note.late.found });
     }
-    if (e instanceof RefMiss) return withLate(formatResult({ __perch_ref_miss: true, ref: e.ref }), note && note.late && note.late.found);
+    if (e instanceof RefMiss) return withLate(formatResult(refNamed(name, args, { __perch_ref_miss: true, ref: e.ref })), note && note.late && note.late.found);
     return withLate({ content: [{ type: "text", text: `error: ${roomHint(await roomsWhy(e.message), args)}` }], isError: true }, note && note.late && note.late.found);
   } finally {
     if (busyTab != null) { const n = tabClaims.busy.get(busyTab) - 1; if (n > 0) tabClaims.busy.set(busyTab, n); else tabClaims.busy.delete(busyTab); }
@@ -12964,8 +13059,13 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   awake.on = process.env.PERCH_AWAKE !== "0";
   if (Number(process.env.PERCH_AWAKE_MS) > 0) awake.ms = Number(process.env.PERCH_AWAKE_MS);
   if (process.env.PERCH_LOFT_IDLE_MS != null && Number(process.env.PERCH_LOFT_IDLE_MS) >= 0) loftIdle.ms = Number(process.env.PERCH_LOFT_IDLE_MS);
-  const shutdown = () => {
+  let exiting = false;
+  const shutdown = async () => {
+    if (exiting) return;
+    exiting = true;
     releaseAwake();
+    // Bounded: a browser that doesn't answer never keeps perch from exiting.
+    await Promise.race([loftShutdown(), new Promise((r) => setTimeout(r, 8000).unref())]);
     for (const d of Object.values(DAEMONS)) { try { d.kill(); } catch {} }
     process.exit(0);
   };

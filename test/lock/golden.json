@@ -1983,7 +1983,7 @@
    "content": [
     {
      "type": "text",
-     "text": "error: ref 1 is stale or unknown; call accessibility_snapshot again (refs die on re-snapshot and navigation)"
+     "text": "error: ref 1 is stale or unknown; call accessibility_snapshot again (refs die on re-snapshot and navigation), or retry by its name with label_pattern:\"^Go$\" (it was button \"Go\")"
     }
    ],
    "isError": true,
@@ -2800,7 +2800,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37060
+   "pageBytes": 38467
   },
   {
    "call": [
@@ -5434,7 +5434,7 @@
     ]
    },
    "pageScripts": 5,
-   "pageBytes": 228687
+   "pageBytes": 232851
   }
  ],
  "fill: late revert reported by the next call and held click": [
@@ -5536,7 +5536,7 @@
     ]
    },
    "pageScripts": 4,
-   "pageBytes": 143924
+   "pageBytes": 147926
   },
   {
    "call": [
@@ -5571,7 +5571,7 @@
     ]
    },
    "pageScripts": 11,
-   "pageBytes": 414764
+   "pageBytes": 428104
   },
   {
    "call": [
@@ -5664,7 +5664,7 @@
     ]
    },
    "pageScripts": 69,
-   "pageBytes": 2647346
+   "pageBytes": 2738058
   }
  ],
  "fill: trusted background and raised": [
@@ -5691,7 +5691,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 32570
+   "pageBytes": 32629
   },
   {
    "call": [
@@ -5764,7 +5764,7 @@
     ]
    },
    "pageScripts": 2,
-   "pageBytes": 75145
+   "pageBytes": 75732
   }
  ],
  "fill: arc": [
@@ -5845,7 +5845,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37054
+   "pageBytes": 38461
   },
   {
    "call": [
@@ -5870,7 +5870,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 41840
+   "pageBytes": 43247
   },
   {
    "call": [
@@ -5895,7 +5895,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 41798
+   "pageBytes": 43205
   },
   {
    "call": [
@@ -5920,7 +5920,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 41795
+   "pageBytes": 43202
   },
   {
    "call": [
@@ -5945,7 +5945,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37048
+   "pageBytes": 38455
   },
   {
    "call": [
@@ -5970,7 +5970,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37047
+   "pageBytes": 38454
   },
   {
    "call": [
@@ -5995,7 +5995,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37043
+   "pageBytes": 38450
   },
   {
    "call": [
@@ -6020,7 +6020,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37044
+   "pageBytes": 38451
   },
   {
    "call": [
@@ -6045,7 +6045,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37047
+   "pageBytes": 38454
   },
   {
    "call": [
@@ -6093,7 +6093,7 @@
     ]
    },
    "pageScripts": 3,
-   "pageBytes": 109080
+   "pageBytes": 113244
   },
   {
    "call": [
@@ -6128,7 +6128,7 @@
     ]
    },
    "pageScripts": 11,
-   "pageBytes": 381348
+   "pageBytes": 396095
   }
  ],
  "select: trusted": [
@@ -6156,7 +6156,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37059
+   "pageBytes": 38466
   }
  ],
  "select: arc": [
@@ -6184,7 +6184,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37044
+   "pageBytes": 38451
   }
  ],
  "select: safari": [
@@ -6213,7 +6213,7 @@
     ]
    },
    "pageScripts": 1,
-   "pageBytes": 37044
+   "pageBytes": 38451
   }
  ],
  "file_upload: input, label, drop zone, misses": [

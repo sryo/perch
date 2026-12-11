@@ -7,7 +7,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, launchLeftovers, sweepLeftovers } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, launchLeftovers, sweepLeftovers } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
 import { page } from "./helpers/page.mjs";
@@ -767,6 +767,22 @@ test("I5 PERCH_LOFT_IDLE_MS=0 never closes a loft window for idle", async () => 
   await call("new_tab", { url: "https://job.test/", loft: true });
   await new Promise((r) => setTimeout(r, 60));
   assert.deepEqual(closedWins(), []);
+});
+
+// perch exiting (its client gone) takes down the lofts it made, as their owner;
+// a window left on one would land on the user's display, so it closes them first,
+// mid-call too, since nothing will answer for them after.
+test("X1 on exit perch closes its loft windows, then downs its lofts, even mid-call", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  loftIdle.ms = 3600000;
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  loftIdle.busy++;
+  try { await loftShutdown(); } finally { loftIdle.busy--; }
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+  assert.equal(loft.wins.size + loft.owned.size, 0);
+  assert.deepEqual(world.log.filter(([k, a]) => k === "closeWindow" && a !== "Google Chrome"), [], "nothing else closed");
 });
 
 test("I6 a loft perch made goes down after idle even when its window was closed some other way", async () => {

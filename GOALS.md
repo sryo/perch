@@ -53,6 +53,7 @@ When two goals conflict, the higher one wins.
 | 5 | p50/p95 per tool; Apple Events per call | `bench/baseline.json`, `test/perf-budget.test.mjs` | costly: `node scripts/bench.mjs --app canary --fium ~/.fium/runs/perch/done-live.json && echo ~/.fium/runs/perch/done-live.json` |
 | 5 | Apple Events per call (`lock events <tool>`) | `test/perf-budget.test.mjs`, behaviour lock | `node scripts/bench.mjs --offline --fium ~/.fium/runs/perch/done-fium.json && echo ~/.fium/runs/perch/done-fium.json` |
 | 6 | no browser names in descriptions | `test/runtime.test.mjs` | `npm test` |
+| 2 | job-form widgets agents failed on (a plain-button popover, a react-select without option roles, a masked phone, date rows, a stale ref) work in one call each (failed checks) | `scripts/job-widgets-live.mjs`, `test/learn-clusters.test.mjs` | when server.js scripts/job-widgets-live.mjs: live: `node scripts/job-widgets-live.mjs` |
 | 2 | `install entries lost` (other servers or the user's keys gone, a config it couldn't parse rewritten) and `install rerun writes`, over install, rerun and uninstall | `scripts/install-bench.mjs`, `test/install.test.mjs` | `node scripts/install-bench.mjs` |
 
 Caps: `all=ask quality=hard bytes=ask+10% time=ask+10%`
