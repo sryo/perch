@@ -815,3 +815,74 @@ test("D7 at most two windows wait parked; the oldest closes past that", async ()
   assert.deepEqual(closedWins(), [901]);
   assert.equal(loft.parked.size, 2);
 });
+
+// A loft page's popup (window.open, a _blank link the browser puts in a new window)
+// lands on the user's display; perch moves it onto the opener's loft and owns it.
+function loftPopup(popTabs = [{ url: "https://job.test/job/1", id: "pop1" }]) {
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
+  holder();
+  return call("new_tab", { url: "https://job.test/", loft: true }).then(({ o }) => {
+    const dom = page(`<a id=a href="/job/1" target=_blank>Apply</a>`, { url: "https://job.test/" });
+    world.winSpec("Google Chrome", 0).tabs[0].dom = dom;
+    dom.document.getElementById("a").addEventListener("click", () => world.openWindow("Google Chrome", { id: 950, active: 0, tabs: popTabs, x: 100, y: 100, w: 500, h: 600 }));
+    world.reset();
+    return o;
+  });
+}
+
+test("P1 a loft page's popup window is moved onto its loft, raising nothing, and is perch's loft window", async () => {
+  const o = await loftPopup();
+  const c = await call("click", { target: { tabId: o.tabId }, selector: "#a" });
+  assert.equal(c.r.isError, undefined, c.t);
+  assert.equal(c.o.opened.tabId, "chrome:pop1");
+  assert.equal(c.o.warning, undefined);
+  const w = world.winSpec("Google Chrome", 0);
+  assert.equal(w.id, 950);
+  assert.deepEqual([w.x, w.y, w.w, w.h], [4470, 150, 500, 600]);
+  assert.deepEqual(activations(), []);
+  assert.equal(world.counts["win.index="], undefined, "no window raised");
+  assert.deepEqual([...loft.wins.get("Google Chrome")].sort(), ["901", "950"]);
+  assert.equal(loft.tabWin.get("chrome:pop1"), "Google Chrome\u0000950");
+  // Closed with perch like its other loft windows.
+  await loftIdleClose(undefined, true);
+  assert.deepEqual(world.log.filter(([k]) => k === "closeWindow").map(([, , id]) => id).sort(), [901, 950]);
+});
+
+test("P1 a popup window holding other tabs is left where it is, with a warning", async () => {
+  const o = await loftPopup([{ url: "https://x.test/", id: "x9" }, { url: "https://job.test/job/1", id: "pop1" }]);
+  const c = await call("click", { target: { tabId: o.tabId }, selector: "#a" });
+  assert.equal(c.o.opened.tabId, "chrome:pop1");
+  assert.match(c.o.warning, /not moved onto the loft/);
+  assert.equal(world.counts["win.bounds="], undefined, "nothing moved");
+  assert.equal(loft.tabWin.has("chrome:pop1"), false);
+  assert.deepEqual([...loft.wins.get("Google Chrome")], ["901"]);
+});
+
+test("P1 a tab opened in the loft window itself needs no move", async () => {
+  const o = await loftPopup();
+  const dom = world.winSpec("Google Chrome", 0).tabs[0].dom;
+  const fresh = dom.document.getElementById("a").cloneNode(true);
+  dom.document.getElementById("a").replaceWith(fresh);
+  fresh.addEventListener("click", () => world.openTab("Google Chrome", 0, "https://job.test/job/1"));
+  const c = await call("click", { target: { tabId: o.tabId }, selector: "#a" });
+  assert.equal(c.o.opened.tabId, "chrome:pop1");
+  assert.equal(c.o.warning, undefined);
+  assert.equal(world.counts["win.bounds="], undefined);
+  assert.deepEqual([...loft.wins.get("Google Chrome")], ["901"]);
+});
+
+test("P1 Safari: a loft page's popup window is moved onto its loft too", async () => {
+  install({ browsers: [safari([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Safari" }] });
+  holder();
+  const { o } = await call("new_tab", { app: "Safari", url: "https://job.test/", loft: true });
+  const dom = page(`<a id=a href="/job/1" target=_blank>Apply</a>`, { url: "https://job.test/" });
+  world.winSpec("Safari", 0).tabs[0].dom = dom;
+  dom.document.getElementById("a").addEventListener("click", () => world.openWindow("Safari", { id: 950, active: 0, tabs: [{ url: "https://job.test/job/1" }], x: 100, y: 100, w: 500, h: 600 }));
+  const c = await call("click", { target: { tabId: o.tabId }, selector: "#a" });
+  assert.match(c.o.opened?.tabId || "", /^safari:950\.0\./, c.t);
+  assert.equal(c.o.warning, undefined);
+  const w = world.winSpec("Safari", 0);
+  assert.deepEqual([w.id, w.x, w.y], [950, 4470, 150]);
+  assert.equal(loft.tabWin.get(c.o.opened.tabId), "Safari\u0000950");
+  assert.deepEqual(activations(), []);
+});

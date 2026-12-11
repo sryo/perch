@@ -3896,6 +3896,45 @@ function jxaRuntime(BROWSERS, HANG) {
         return a.hold != null ? { held: on } : { moved: on };
       } catch (e) { return { moved: false }; }
     },
+    // The window a loft page's click opened (a.tabId), moved onto the loft its opener
+    // (window a.opener of a.app) sits on, by bounds alone, which raise nothing. Only a
+    // window holding that one tab is moved: {same} when it is the opener's or already
+    // perch's, {id, rect} when placed, {why} when left where it is.
+    loftAdopt(a) {
+      const name = a.app, ap = app(name), h = parseHandle(a.tabId);
+      if (!h || h.app !== name) return { why: "it opened in another browser" };
+      let win = null, wid = null;
+      if (KIND[name] === "safari") {
+        const m = /^(\d+)\.(\d+)\.(.*)$/.exec(h.raw);
+        if (!m) return { why: "its tab can't be told apart" };
+        win = ap.windows.byId(Number(m[1])); wid = m[1];
+        const urls = win.tabs.url();
+        if (String(wid) === String(a.opener) || (ownedIds(name) || []).indexOf(String(wid)) >= 0) return { same: true };
+        if (urls.length !== 1) return { why: "its window holds other tabs" };
+        if (fp(urls[0]) !== m[3]) return { why: "its window's tab can't be proven the click's yet" };
+      } else {
+        const all = ap.windows.tabs.id();
+        let j = -1;
+        for (let k = 0; k < all.length && j < 0; k++) if ((all[k] || []).map(String).indexOf(h.raw) >= 0) j = k;
+        if (j < 0) return { why: "its tab is gone" };
+        // Pinned by id, and proven again through the pin: positions shift as windows open.
+        wid = String(ap.windows[j].id());
+        if (wid === String(a.opener) || (ownedIds(name) || []).indexOf(wid) >= 0) return { same: true };
+        win = ap.windows.byId(Number(wid));
+        const ids = win.tabs.id().map(String);
+        if (ids.length !== 1 || ids[0] !== h.raw) return { why: "its window holds other tabs" };
+      }
+      wid = String(wid);
+      if (wid === String(a.opener) || (ownedIds(name) || []).indexOf(wid) >= 0) return { same: true };
+      const ob = ap.windows.byId(Number(a.opener)).bounds();
+      const R = (a.rects || []).filter(function (r) { return centerIn(r, { x: ob.x, y: ob.y, w: ob.width, h: ob.height }); })[0];
+      if (!R) return { why: "its opener is no longer on the loft" };
+      const b = win.bounds(), w = Math.min(b.width, R.w), ht = Math.min(b.height, R.h);
+      try { win.bounds = { x: R.x + Math.round((R.w - w) / 2), y: R.y + Math.round((R.h - ht) / 2), width: w, height: ht }; } catch (e) {}
+      const p = win.bounds();
+      if (!(p.x >= R.x && p.y >= R.y && p.x + p.width <= R.x + R.w && p.y + p.height <= R.y + R.h)) return { why: "it would not sit on the loft" };
+      return { id: wid, rect: R };
+    },
     screenState() { return { locked: sessionLocked(), asleep: displayAsleep() }; },
     shotGeom(a) { return shotGeom(a); },
     // The geometry plus, when the runtime could capture, `data` (base64) and
@@ -6581,6 +6620,31 @@ async function loftTab(url, app, from, label, onLoft) {
     loft.ever = true;
   }
   return out;
+}
+
+// A click on a loft tab that opened a window: that window is moved onto the opener's
+// loft and kept as perch's loft window, or left with a warning when it can't be.
+async function loftAdopt(name, opener, result) {
+  const tabId = name === "click" && result && typeof result === "object" && result.opened && result.opened.tabId;
+  const key = typeof tabId === "string" && loft.tabWin.get(opener);
+  if (!key || loft.tabWin.has(tabId)) return result;
+  const [app, win] = key.split("\0");
+  let r;
+  try { r = await rt("loftAdopt", { app, opener: win, tabId, rects: loft.rects }); } catch (e) { r = { why: e.message }; }
+  if (r && r.id) {
+    const k = `${app}\0${r.id}`, lid = loft.winLoft.get(key);
+    loft.tabWin.set(tabId, k);
+    if (!loft.wins.has(app)) loft.wins.set(app, new Set());
+    loft.wins.get(app).add(r.id);
+    if (lid) loft.winLoft.set(k, lid);
+    loftIdle.used.set(k, Date.now());
+    const c = tabClaim(tabId);
+    if (c && roomOwn(c)) tabClaimSet(tabId, { ...c, loft: true });
+    return result;
+  }
+  if (!r || r.same) return result;
+  const warning = `the window it opened was not moved onto the loft (${r.why}), so it may show on the user's display; close_tab it when done`;
+  return { ...result, warning: result.warning ? `${result.warning}; ${warning}` : warning };
 }
 
 async function newTab(url, app, from, label, onLoft) {
@@ -12862,6 +12926,7 @@ async function handleCallCore(name, args = {}, signal) {
     // settle's page flag never reaches a caller (trusted paths and fill {fields} carry it too).
     if (result && typeof result === "object") { delete result.__perch_unsent; if (Array.isArray(result.results)) for (const x of result.results) if (x && typeof x === "object") delete x.__perch_unsent; }
     result = tabClaimAfter(name, args, shown, claim, result, note.moved);
+    result = await loftAdopt(name, shown, result);
     if (labeled && result && typeof result === "object") for (const k of ["tabId", "closed"]) if (result[k] === labeled.tabId) result = { ...result, [k]: shown };
     // A miss names the ref as the agent was shown it.
     if (result && result.__perch_ref_miss && note.refs && note.refs.toPage) {
