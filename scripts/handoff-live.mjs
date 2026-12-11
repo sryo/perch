@@ -5,6 +5,10 @@
 // the main display behind the front app, and perch exiting leaves it open. Only
 // windows showing this script's own page are closed at the end.
 //   node scripts/handoff-live.mjs --yes
+// --desk instead: two loft tabs in sequence, the second taking the first one's parked
+// window (same window, nothing made, front app never away), the first handle stale,
+// sessionStorage gone; perch exiting closes the parked window.
+//   node scripts/handoff-live.mjs --yes --desk
 // The last line is the number of failed checks.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -34,8 +38,49 @@ async function watched(name, fn, allowBlip = false) {
   else console.error(`INFO ${name}: front app away for ${blips} samples (a raise given back)`);
   return out;
 }
+async function desk() {
+  const { createServer } = await import("node:http");
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(join(ROOT, "test", "fixtures", "job-widgets.html"));
+  const server = createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(html); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = (n) => `http://127.0.0.1:${server.address().port}/job${n}${mark}`;
+  const winExists = (id) => jxa(`try { Application(${JSON.stringify(APP)}).windows.byId(${Number(id)}).id(); "yes" } catch (e) { "no" }`) === "yes";
+  const client = await connect({ timeoutMs: 90000, env: { ...process.env, PERCH_AWAKE: "0" } });
+  let wid = null;
+  try {
+    const a = parse(await watched("desk: first loft tab", () => client.call("new_tab", { app: APP, url: url(1), loft: "1280x800" }), true));
+    check(!!(a.o && a.o.tabId), `first loft tab: ${a.t}`);
+    wid = (mine()[0] || {}).id;
+    await client.call("eval_js", { script: "sessionStorage.setItem('job', '1'); return 1", target: { tabId: a.o.tabId } });
+    const c = parse(await watched("desk: close_tab parks", () => client.call("close_tab", { tabId: a.o.tabId })));
+    check(c.o && c.o.ok === true && c.o.window === true, `close_tab: ${c.t}`);
+    check(wid != null && winExists(wid), `the window stays, parked (${wid})`);
+    const b = parse(await watched("desk: second loft tab reuses", () => client.call("new_tab", { app: APP, url: url(2), loft: "1280x800" })));
+    check(!!(b.o && b.o.tabId) && b.o.tabId !== a.o.tabId, `second loft tab, a new handle: ${b.t}`);
+    const w2 = mine();
+    check(w2.length === 1 && w2[0].id === wid, `the same window took it: ${JSON.stringify(w2)}`);
+    const href = parse(await client.call("eval_js", { script: "return [location.href, sessionStorage.getItem('job')]", target: { tabId: b.o.tabId } }));
+    check(href.o && href.o[0] === url(2) && href.o[1] === null, `loaded from the page, sessionStorage empty: ${href.t}`);
+    const old = parse(await client.call("eval_js", { script: "return 1", target: { tabId: a.o.tabId } }));
+    check(/^error: stale_tab: /.test(old.t), `the first handle is stale: ${old.t}`);
+    await client.call("close_tab", { tabId: b.o.tabId });
+  } catch (e) {
+    failed++;
+    console.error(`FAIL ${e.message}`);
+  } finally {
+    client.close();
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  check(wid != null && !winExists(wid), "perch exiting closed the parked window");
+  server.close();
+  check(frontPid() === front0, "front app unchanged at the end");
+  console.log(failed);
+  process.exit(failed ? 1 : 0);
+}
 const parse = (r) => { const t = text(r); try { return { t, o: JSON.parse(t) }; } catch { return { t, o: null }; } };
 
+if (process.argv.includes("--desk")) await desk();
 const client = await connect({ timeoutMs: 90000, env: { ...process.env, PERCH_AWAKE: "0" } });
 let tab = null;
 try {
