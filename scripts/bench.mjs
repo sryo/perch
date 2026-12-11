@@ -54,7 +54,7 @@ export function parseArgs(argv) {
 // pixels, the user's open tabs): judged statistically, over every rep's bytes.
 export const NOISY_BYTES = new Set(["list_tabs", "accessibility_snapshot", "screenshot png", "screenshot jpeg"]);
 
-export function fiumRun({ results, samples, bytes = {}, lock }) {
+export function fiumRun({ results, samples, bytes = {}, lock, loft = {} }) {
   const metrics = {};
   for (const [k, v] of Object.entries(results)) {
     if (k === "schema" || v.error) continue;
@@ -68,6 +68,7 @@ export function fiumRun({ results, samples, bytes = {}, lock }) {
     metrics[`lock events ${tool}`] = { dir: "lower", kind: "count", samples: [t.ev] };
     metrics[`lock result bytes ${tool}`] = { dir: "lower", kind: "bytes", samples: [t.bytes] };
   }
+  for (const [flow, n] of Object.entries(loft)) metrics[`loft window makes ${flow}`] = { dir: "lower", kind: "count", samples: [n] };
   return { metrics, limits: { "schema chars": SCHEMA_BUDGET } };
 }
 
@@ -281,9 +282,11 @@ async function main() {
 async function writeFium(out, { results, samples, bytes }) {
   const src = await readFile(resolve(ROOT, "server.js"), "utf8");
   const lock = lockTotals(recordLock(src, ROOT, resolve(tmpdir(), `perch-bench-lock-${process.pid}`)));
+  // Window makes per agent flow (each raises Chromium for a moment), in a process of its own.
+  const loft = JSON.parse(execFileSync(process.execPath, [resolve(ROOT, "scripts/loft-flows.mjs")], { encoding: "utf8" }));
   const p = resolve(ROOT, out);
   await mkdir(dirname(p), { recursive: true });
-  await writeFile(p, JSON.stringify(fiumRun({ results, samples, bytes, lock }), null, 2) + "\n");
+  await writeFile(p, JSON.stringify(fiumRun({ results, samples, bytes, lock, loft }), null, 2) + "\n");
   console.log(`fium run: ${out}`);
 }
 

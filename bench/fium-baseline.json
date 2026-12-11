@@ -258,6 +258,27 @@
       "samples": [
         29
       ]
+    },
+    "loft window makes search": {
+      "dir": "lower",
+      "kind": "count",
+      "samples": [
+        1
+      ]
+    },
+    "loft window makes apply": {
+      "dir": "lower",
+      "kind": "count",
+      "samples": [
+        2
+      ]
+    },
+    "loft window makes servers": {
+      "dir": "lower",
+      "kind": "count",
+      "samples": [
+        2
+      ]
     }
   },
   "limits": {

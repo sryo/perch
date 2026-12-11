@@ -72,3 +72,20 @@ test("frontGuard passes while the front app stays, and names the step that chang
   await g.step("list_tabs", async () => {});
   await assert.rejects(g.step("screenshot png", async () => { front = 20; }), /the front app changed during screenshot png \(pid 10 -> 20\)/);
 });
+
+// Every loft window make raises Chromium for a moment, so the runs count them per
+// agent flow (scripts/loft-flows.mjs, in the fake world).
+test("loft window makes per flow are count metrics", () => {
+  const run = fiumRun({ results: {}, samples: {}, lock: {}, loft: { search: 1, apply: 2 } });
+  assert.deepEqual(run.metrics, {
+    "loft window makes search": { dir: "lower", kind: "count", samples: [1] },
+    "loft window makes apply": { dir: "lower", kind: "count", samples: [2] },
+  });
+});
+
+test("loft-flows runs each flow and counts at least one window make", async () => {
+  const { loftFlows } = await import("../scripts/loft-flows.mjs");
+  const n = await loftFlows();
+  assert.deepEqual(Object.keys(n), ["search", "apply", "servers"]);
+  for (const v of Object.values(n)) assert.ok(v >= 1, JSON.stringify(n));
+});
