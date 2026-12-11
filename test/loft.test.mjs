@@ -49,6 +49,9 @@ beforeEach((t) => {
   loft.owned.clear();
   loft.winLoft.clear();
   loft.tabWin.clear();
+  loft.parked.clear();
+  loft.winInfo.clear();
+  loft.gens.clear();
   loft.displays.length = 0;
   loftIdle.closed.clear();
   loftIdle.ms = 3600000;
@@ -304,12 +307,17 @@ test("R2 a browser whose only window is perch's loft window has no default tab",
   assert.match(e.t, /^error: no_browser: /);
 });
 
-test("R3 close_tab on the last tab of perch's loft window closes that window", async () => {
+// Closing a loft window now parks it for the next loft tab (the desk): exiting closes it.
+test("R3 close_tab on the last tab of perch's loft window parks that window, blank, and exiting closes it", async () => {
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
   holder();
   const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
   const c = await call("close_tab", { tabId: o.tabId });
   assert.deepEqual(c.o, { ok: true, closed: o.tabId, window: true });
+  assert.deepEqual(world.log.filter(([k]) => k === "closeWindow"), []);
+  assert.equal(world.tabsOf("Google Chrome", 0)[0].page.url, "about:blank");
+  assert.match((await call("eval_js", { script: "return 1", target: { tabId: o.tabId } })).t, /^error: stale_tab: /);
+  await loftShutdown();
   assert.deepEqual(world.log.filter(([k]) => k === "closeWindow").map(([, , id]) => id), [901]);
   assert.equal(loft.wins.size, 0, "perch forgets the window");
   // The user's last tab is still refused.
@@ -431,6 +439,7 @@ test("M2 untargeted calls skip perch's windows on every loft", async () => {
   const e = await call("eval_js", { script: "return location.href" });
   assert.equal(e.t, "https://u.test/");
   for (const o of [a.o, b.o]) assert.equal((await call("close_tab", { tabId: o.tabId })).o.window, true);
+  await loftShutdown();
   assert.equal(loft.wins.size, 0);
 });
 
@@ -470,9 +479,11 @@ test("S2 each loft:\"WxH\" call gets a loft of its own, so two windows of one si
   assert.equal(b.r.isError, undefined, b.t);
   assert.deepEqual([a.o.loft, b.o.loft], ["loft-1", "loft-2"]);
   assert.equal(runs().length, 2, "a loft each");
+  // Parked (the desk), each keeps its loft until exit.
   await call("close_tab", { tabId: a.o.tabId });
-  assert.deepEqual(runs().slice(2), ["down loft-1"]);
   await call("close_tab", { tabId: b.o.tabId });
+  assert.deepEqual(runs().slice(2), []);
+  await loftShutdown();
   assert.deepEqual(runs().slice(2), ["down loft-1", "down loft-2"]);
 });
 
@@ -523,6 +534,7 @@ test("S5 calls for one size at once each get their own loft, and every one goes 
   const tabs = await Promise.all([1, 2, 3].map((n) => call("new_tab", { url: `https://job${n}.test/`, loft: "1280x800" })));
   assert.deepEqual(tabs.map((x) => x.o.loft).sort(), ["loft-1", "loft-2", "loft-3"], tabs.map((x) => x.t).join(" "));
   for (const x of tabs) await call("close_tab", { tabId: x.o.tabId });
+  await loftShutdown();
   assert.deepEqual(runs().filter((l) => l.startsWith("down ")).sort(), ["down loft-1", "down loft-2", "down loft-3"]);
   assert.equal(loft.owned.size + loft.winLoft.size, 0);
 });
@@ -533,6 +545,7 @@ test("S6 a loft perch's map lost still goes with its last window: its record nam
   const { o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
   loft.owned.clear();
   await call("close_tab", { tabId: o.tabId });
+  await loftShutdown();
   assert.deepEqual(runs().slice(1), ["down loft-1"]);
 });
 
@@ -701,4 +714,104 @@ test("I6 a loft perch made goes down after idle even when its window was closed 
   await loftIdleClose();
   assert.deepEqual(runs().slice(1), ["down loft-1"]);
   assert.equal(loft.wins.size + loft.owned.size, 0);
+});
+
+// The desk: making a window raises Chromium (live, Canary) and loading a url from a
+// page doesn't, so a loft window perch is done with is parked blank and the next
+// new_tab {loft} of that browser and size loads its url from that window's page.
+const deskTab = () => world.tabsOf("Google Chrome", 0)[0];
+test("D1 the next loft tab of the same size takes the parked window: no window made, url loaded from the page, a new handle", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await call("close_tab", { tabId: a.o.tabId });
+  world.reset();
+  const b = await call("new_tab", { url: "https://two.test/", loft: "1280x800" });
+  assert.equal(b.r.isError, undefined, b.t);
+  assert.deepEqual(made(), []);
+  assert.equal(world.counts["tab.url="], undefined, "no url set from outside the page");
+  assert.equal(deskTab().page.url, "https://two.test/");
+  assert.deepEqual(b.o, { app: "Google Chrome", tabId: "chrome:w901~1", loft: "loft-1", note: "loft-1 is this tab's alone: close_tab when you're done and it goes; unused for 60 minutes, perch closes it" });
+  assert.deepEqual(activations(), []);
+  // The first job's handle never reaches the second job's tab.
+  assert.match((await call("eval_js", { script: "return location.href", target: { tabId: a.o.tabId } })).t, /^error: stale_tab: /);
+  assert.equal((await call("eval_js", { script: "return location.href", target: { tabId: b.o.tabId } })).t, "https://two.test/");
+  await call("close_tab", { tabId: b.o.tabId });
+  const c = await call("new_tab", { url: "https://three.test/", loft: "1280x800" });
+  assert.equal(c.o.tabId, "chrome:w901~2");
+  assert.match((await call("eval_js", { script: "return 1", target: { tabId: b.o.tabId } })).t, /^error: stale_tab: /);
+});
+
+test("D2 another size closes the parked window, which holds a display, then makes its own", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await call("close_tab", { tabId: a.o.tabId });
+  const b = await call("new_tab", { url: "https://two.test/", loft: "390x844" });
+  assert.equal(b.r.isError, undefined, b.t);
+  assert.deepEqual(closedWins(), [901]);
+  assert.equal(made().length, 2);
+  assert.deepEqual(runs().filter((l) => l.startsWith("down ")), ["down loft-1"]);
+});
+
+test("D3 a tab handed to the user is never parked or reused", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  world.state.screens = [{ x: 0, y: 0, w: 1710, h: 1107 }];
+  const a = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  const post = deps.post;
+  deps.post = async () => {};
+  try { await call("notify", { message: "Ready", tabId: a.o.tabId }); } finally { deps.post = post; }
+  const c = await call("close_tab", { tabId: a.o.tabId });
+  assert.deepEqual(c.o, { ok: false, error: "last tab in its window; closing it would close the window" });
+  assert.equal(deskTab().page.url, "https://job.test/", "the user's page stays");
+  await call("new_tab", { url: "https://two.test/", loft: "1280x800" });
+  assert.equal(made().length, 2);
+});
+
+test("D4 a parked window that isn't as perch left it is closed, and a fresh one made", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await call("close_tab", { tabId: a.o.tabId });
+  deskTab().page.url = "https://elsewhere.test/";
+  const b = await call("new_tab", { url: "https://two.test/", loft: "1280x800" });
+  assert.equal(b.r.isError, undefined, b.t);
+  assert.deepEqual(closedWins(), [901]);
+  assert.equal(made().length, 2);
+  assert.equal(b.o.tabId, "chrome:w902");
+});
+
+test("D5 a page JS can't run in is closed, not parked", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  world.state.jsOff = true;
+  const c = await call("close_tab", { tabId: a.o.tabId });
+  assert.deepEqual(c.o, { ok: true, closed: a.o.tabId, window: true });
+  assert.deepEqual(closedWins(), [901]);
+  assert.equal(loft.wins.size, 0);
+});
+
+test("D6 unused, a loft window parks; unused again, it closes", async () => {
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
+  holder();
+  loftIdle.ms = 3600000;
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  await loftIdleClose(["Google Chrome\u0000901"]);
+  assert.deepEqual(closedWins(), []);
+  assert.equal(deskTab().page.url, "about:blank");
+  assert.match((await call("eval_js", { script: "return 1", target: { tabId: o.tabId } })).t, /^error: stale_tab: perch closed this tab's loft window after it went unused/);
+  await loftIdleClose(["Google Chrome\u0000901"]);
+  assert.deepEqual(closedWins(), [901]);
+});
+
+test("D7 at most two windows wait parked; the oldest closes past that", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const tabs = [];
+  for (const n of [1, 2, 3]) tabs.push(await call("new_tab", { url: `https://job${n}.test/`, loft: "1280x800" }));
+  for (const x of tabs) await call("close_tab", { tabId: x.o.tabId });
+  assert.deepEqual(closedWins(), [901]);
+  assert.equal(loft.parked.size, 2);
 });

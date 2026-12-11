@@ -187,5 +187,5 @@ test("the runtime's url sinks are the reviewed ones", async () => {
     if (m) fn = m[1] || m[2];
     for (const _ of l.matchAll(SINK)) found[fn] = (found[fn] || 0) + 1;
   }
-  assert.deepEqual(found, { navigate: 2, newTab: 4, loftWindow: 2 });
+  assert.deepEqual(found, { navigate: 2, newTab: 4, loftWindow: 2, parkWin: 1, loftReuse: 1 });
 });

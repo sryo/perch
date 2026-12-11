@@ -59,11 +59,17 @@ function jxaRuntime(BROWSERS, HANG) {
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
     return h.toString(36);
   }
-  const handle = (name, raw) => KEY[name] + ":" + raw;
+  // A parked loft window keeps its tab id (the desk), so each reuse gives the tab a
+  // generation, `<key>:<raw>~<n>`, from loftArm's gens: a handle of an earlier job
+  // in that tab is stale_tab, never the new job's tab.
+  let gens = {};
+  const handle = (name, raw) => { const h = KEY[name] + ":" + raw; return gens[h] ? h + "~" + gens[h] : h; };
   const safariHandle = (winId, i, url) => "safari:" + winId + "." + i + "." + fp(url);
   function parseHandle(h) {
-    const m = /^([a-z-]+):(.+)$/.exec(String(h));
-    return m && BY_KEY[m[1]] ? { app: BY_KEY[m[1]], raw: m[2] } : null;
+    const m = /^([a-z-]+):(.+?)(?:~(\d+))?$/.exec(String(h));
+    if (!m || !BY_KEY[m[1]]) return null;
+    if ((gens[m[1] + ":" + m[2]] || 0) !== (m[3] ? Number(m[3]) : 0)) throw new Error("stale_tab: tab " + h + " is gone (closed); re-run list_tabs");
+    return { app: BY_KEY[m[1]], raw: m[2] };
   }
   // `count`: the caller issues the handle (navigate), so its window's counts go in the note.
   function handleOf(t, count) {
@@ -3241,6 +3247,36 @@ function jxaRuntime(BROWSERS, HANG) {
     return out;
   }
 
+  // The desk: a Chromium loft window perch is done with is parked on its loft, blank,
+  // for the next new_tab {loft} of that browser and size; loading a url from its page
+  // raises nothing, where making a window raises Chromium (live, Canary). Parking
+  // clears the page's sessionStorage and window.name, then leaves it for about:blank
+  // from the page; a tab that doesn't get there (a dialog, a leave-page sheet, a page
+  // JS can't run in) is not parked.
+  function pageGo(name, win, wid, raw, js) {
+    const tab = win.tabs.byId(raw);
+    const t = { app: name, kind: "chrome", tabId: raw, win: win, tab: tab, winId: wid };
+    try { return String(soleInstance(t) ? asExecute(t, js, POLL_EXEC_SECS, "window id " + asQuote(wid)) : tab.execute({ javascript: js })) === "ok"; }
+    catch (e) { return isNoReply(e) ? null : false; }
+  }
+  function tabUrlIs(win, raw, want, tries) {
+    for (let i = 0; i < tries; i++) {
+      try { if (String(win.tabs.byId(raw).url()) === want) return true; } catch (e) { return false; }
+      if (i + 1 < tries) delay(0.05);
+    }
+    return false;
+  }
+  // The parked tab's raw id, or null when the window wasn't parked.
+  function parkWin(name, win, wid) {
+    const PARK_JS = 'try{sessionStorage.clear()}catch(e){}try{window.name=""}catch(e){}location.replace("about:blank");"ok"';
+    let ids = [];
+    try { ids = win.tabs.id(); } catch (e) {}
+    if (KIND[name] !== "chrome" || ids.length !== 1) return null;
+    if (pageGo(name, win, wid, ids[0], PARK_JS) === false) return null;
+    return tabUrlIs(win, ids[0], "about:blank", 10) ? ids[0] : null;
+  }
+  function wholly(R, b) { return b.x >= R.x && b.y >= R.y && b.x + b.width <= R.x + R.w && b.y + b.height <= R.y + R.h; }
+
   globalThis.__perch = {
     // Run by the daemons' handshake, so no call pays the AppKit import; one-shot
     // runs keep it lazy.
@@ -3249,7 +3285,7 @@ function jxaRuntime(BROWSERS, HANG) {
     helperServe: helperServe,
     takeNote() { const n = note; note = null; return n; },
     lateArm(t) { late = t; lateHeld = null; },
-    loftArm(x) { loftOwn = x; },
+    loftArm(x) { loftOwn = x; gens = (x && x.gens) || {}; },
     userAway() { return userAway(); },
     dialogs(a) {
       const found = provenDialogs(a.target).map(function (d) { return { kind: d.kind, message: d.message }; });
@@ -3764,6 +3800,11 @@ function jxaRuntime(BROWSERS, HANG) {
         let wid = null;
         if (ownedIds(t.app)) { try { wid = String(t.win.id()); } catch (e) {} }
         if (wid == null || ownedIds(t.app).indexOf(wid) < 0) return { ok: false, error: "last tab in its window; closing it would close the window" };
+        const raw = a.park ? parkWin(t.app, t.win, wid) : null;
+        if (raw != null) {
+          if (t.tabId != null) delete hints[handle(t.app, t.tabId)];
+          return { ok: true, closed: a.target.tabId, loftParked: { app: t.app, id: wid, base: KEY[t.app] + ":" + raw } };
+        }
         t.win.close();
         if (t.tabId != null) delete hints[handle(t.app, t.tabId)];
         return { ok: true, closed: a.target.tabId, loftClosed: { app: t.app, id: wid } };
@@ -3771,6 +3812,51 @@ function jxaRuntime(BROWSERS, HANG) {
       t.tab.close();
       if (t.tabId != null) delete hints[handle(t.app, t.tabId)];
       return { ok: true, closed: a.target.tabId };
+    },
+    // Parks each of a.wins ({app, id}) that still sits wholly on a loft (a.rects); one
+    // that won't park closes, as closeLoftWins would.
+    parkLoftWins(a) {
+      return a.wins.map(function (w) {
+        const out = { app: w.app, id: w.id, base: null, closed: false };
+        if (!alive(w.app)) return out;
+        try {
+          const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
+          if (!a.rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
+          const raw = a.rects.some(function (r) { return wholly(r, b); }) ? parkWin(w.app, win, String(w.id)) : null;
+          if (raw != null) out.base = KEY[w.app] + ":" + raw;
+          else { win.close(); out.closed = true; }
+        } catch (e) {}
+        return out;
+      });
+    },
+    // new_tab {loft} from the desk: the first of a.cands ({app, id, raw, displayId}) of the
+    // browser asked for (or the default one) that is still as parked (wholly on its live
+    // loft, one tab, that tab, blank) loads a.url from its page. `bad`: the ones that
+    // weren't, or wouldn't load, for Node to close. No hit: Node makes a window.
+    loftReuse(a) {
+      loadable("new_tab", a.url);
+      const P = procs(), name = a.app || defaultBrowser(P), bad = [];
+      if (KIND[name] !== "chrome" || !alive(name, P)) return { hit: null, bad: bad };
+      const ap = app(name);
+      for (let i = 0; i < a.cands.length; i++) {
+        const c = a.cands[i];
+        if (c.app !== name) continue;
+        let R = null, win = null, ok = false;
+        try {
+          R = loftRect({ displayId: c.displayId });
+          win = ap.windows.byId(Number(c.id));
+          const ids = win.tabs.id();
+          ok = wholly(R, win.bounds()) && ids.length === 1 && String(ids[0]) === String(c.raw) && tabUrlIs(win, ids[0], "about:blank", 1);
+          if (ok && a.url !== "about:blank") {
+            let go = pageGo(name, win, String(c.id), ids[0], "location.replace(" + JSON.stringify(a.url) + ");'ok'");
+            if (go === null) go = !tabUrlIs(win, ids[0], "about:blank", 1);
+            ok = go;
+          }
+          if (ok) return { hit: { app: name, tabId: handle(name, ids[0]), loftWin: { id: String(c.id), rect: R }, __pid: P.pid[name] != null ? P.pid[name] : regularPid(name) }, bad: bad };
+        } catch (e) {}
+        bad.push(c.id);
+      }
+      return { hit: null, bad: bad };
     },
     // Each of perch's loft windows (a.wins) that still sits on a loft (a.rects) closes;
     // one that moved off it may be the user's now, or another window with a reused id.
@@ -6280,7 +6366,13 @@ async function navigate(url, target, raise) {
 // {loft:"WxH"} makes one that size for that window alone (`owned`: its ids) with
 // this process as its owner, so the loft can't outlive perch, and removes it when
 // the window perch put there (`winLoft`: app NUL window id -> loft id) closes.
-export const loft = { wins: new Map(), rects: [], displays: [], ever: false, owned: new Set(), winLoft: new Map(), tabWin: new Map() };
+export const loft = { wins: new Map(), rects: [], displays: [], ever: false, owned: new Set(), winLoft: new Map(), tabWin: new Map(), parked: new Map(), winInfo: new Map(), gens: new Map() };
+// The desk (see the runtime's parkWin): parked windows (app NUL id -> {app, id, raw,
+// want, displayId}) stay in `wins`, so untargeted calls skip them and the idle close
+// and perch exiting still close them; `winInfo` is each window's loft request (`want`:
+// its WxH or loft id) and display; `gens` each parked tab's generation (handle's ~n).
+// At most DESK_CAP wait; the oldest closes past it.
+const DESK_CAP = 2;
 // An agent can't run `loft up`; a size is the call it can make.
 const LOFT_DOWN = "no_browser: the loft is down; ask for a size and perch makes one: new_tab {url, loft:\"1280x800\"}";
 // loft's ids are rooms' names: a letter first, so a WxH size is never one.
@@ -6362,8 +6454,68 @@ function loftIdleArm(delta, tab) {
 }
 // Closes the loft windows named by key (app NUL id; every one when not given) and
 // downs the lofts perch made for them.
+// Unused loft windows park (desk); parked ones unused that long, and every one when
+// perch exits (force: their lofts go down with it), close.
 export async function loftIdleClose(keys, force = false) {
   if ((loftIdle.busy > 0 && !force) || !loft.wins.size) return;
+  if (force || !keys) return loftCloseKeys(keys);
+  await loftCloseKeys(keys.filter((k) => loft.parked.has(k)));
+  const live = keys.filter((k) => !loft.parked.has(k) && KIND_OF_APP(k.split("\0")[0]) === "chrome");
+  const rest = keys.filter((k) => !loft.parked.has(k) && !live.includes(k));
+  if (rest.length) await loftCloseKeys(rest);
+  if (!live.length) return;
+  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects });
+  const lofts = new Set();
+  for (const { app, id, base, closed } of res) {
+    const key = `${app}\0${id}`;
+    if (base) { for (const [tab, k] of loft.tabWin) if (k === key) loftIdle.closed.add(tab); deskPark(key, base); }
+    else loftForget(app, id, closed, lofts);
+  }
+  for (const lid of lofts) await loftRelease(lid);
+  await deskCap();
+}
+const KIND_OF_APP = (name) => BROWSERS.find((b) => b.app === name)?.kind;
+function loftForget(app, id, closed, lofts) {
+  const ids = loft.wins.get(app);
+  if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
+  const key = `${app}\0${id}`, lid = loft.winLoft.get(key);
+  loftIdle.used.delete(key);
+  loft.parked.delete(key);
+  loft.winInfo.delete(key);
+  if (lid) { loft.winLoft.delete(key); lofts.add(lid); }
+  for (const [tab, k] of loft.tabWin) if (k === key) { loft.tabWin.delete(tab); if (closed) loftIdle.closed.add(tab); }
+}
+function deskPark(key, base) {
+  const [app, id] = key.split("\0"), info = loft.winInfo.get(key) || {};
+  for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
+  loft.gens.set(base, (loft.gens.get(base) || 0) + 1);
+  loft.parked.delete(key);
+  loft.parked.set(key, { app, id, raw: base.slice(base.indexOf(":") + 1), want: info.want, displayId: info.displayId });
+  loftIdle.used.set(key, Date.now());
+}
+async function deskCap() {
+  const over = loft.parked.size - DESK_CAP;
+  if (over > 0) await loftCloseKeys([...loft.parked.keys()].slice(0, over));
+}
+// A parked window of the size (or loft) asked for and the browser asked for, still as
+// it was left, loads the url from its page: no window made, so nothing raised.
+async function deskTake(want, app, url) {
+  const cands = [...loft.parked.values()].filter((e) => e.want === want).reverse();
+  if (!cands.length) return null;
+  let r;
+  try { r = await rt("loftReuse", { app: app || null, url, cands: cands.map(({ app, id, raw, displayId }) => ({ app, id, raw, displayId })) }); } catch { return null; }
+  if (r.bad.length) await loftCloseKeys(cands.filter((c) => r.bad.includes(c.id)).map((c) => `${c.app}\0${c.id}`));
+  if (!r.hit) return null;
+  const { loftWin, ...out } = r.hit, key = `${out.app}\0${loftWin.id}`, lid = loft.winLoft.get(key);
+  loft.parked.delete(key);
+  loft.tabWin.set(out.tabId, key);
+  loftIdle.used.set(key, Date.now());
+  if (lid) out.loft = lid;
+  out.note = loftIdleNote(out.loft);
+  return out;
+}
+async function loftCloseKeys(keys) {
+  if (keys && !keys.length) return;
   const arg = loftArg();
   if (keys) {
     const want = new Set(keys);
@@ -6372,14 +6524,7 @@ export async function loftIdleClose(keys, force = false) {
   }
   const res = await rt("closeLoftWins", arg);
   const lofts = new Set();
-  for (const { app, id, closed } of res) {
-    const ids = loft.wins.get(app);
-    if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
-    const key = `${app}\0${id}`, lid = loft.winLoft.get(key);
-    loftIdle.used.delete(key);
-    if (lid) { loft.winLoft.delete(key); lofts.add(lid); }
-    for (const [tab, k] of loft.tabWin) if (k === key) { loft.tabWin.delete(tab); if (closed) loftIdle.closed.add(tab); }
-  }
+  for (const { app, id, closed } of res) loftForget(app, id, closed, lofts);
   for (const lid of lofts) await loftRelease(lid);
 }
 // perch exiting downs every loft it owns (loft's --owner), and a window still on
@@ -6400,7 +6545,7 @@ export function loftHolder(id = "default") {
 function loftArg() {
   const wins = {};
   for (const [app, ids] of loft.wins) wins[app] = [...ids];
-  return { wins, rects: loft.rects, displays: loft.displays };
+  return { wins, rects: loft.rects, displays: loft.displays, gens: Object.fromEntries(loft.gens) };
 }
 async function loftTab(url, app, from, label, onLoft) {
   let id = loftId(onLoft);
@@ -6411,6 +6556,10 @@ async function loftTab(url, app, from, label, onLoft) {
   // The default loft down: perch makes one of the routed size for this window, so the
   // job never needs a window of the user's (which they may have minimized).
   if (id === "default" && !loftHolder(id)) { size = ROUTE_LOFT; id = size; }
+  const want = size || id;
+  if (/^(https?:|about:blank$)/i.test(at)) { const hit = await deskTake(want, app, at); if (hit) return hit; }
+  // A parked window holds a display, and macOS takes only so many.
+  if (size && loft.parked.size) await loftCloseKeys([...loft.parked.keys()]);
   if (size) id = await loftMake(size);
   const h = loftHolder(id);
   if (!h) throw new Error(id === "default" ? LOFT_DOWN : `no_browser: loft ${id} is down; make it with loft up WIDTHxHEIGHT --id ${id} (github.com/sryo/loft), then retry`);
@@ -6421,6 +6570,7 @@ async function loftTab(url, app, from, label, onLoft) {
   if (size && loftWin) { loft.winLoft.set(`${out.app}\0${loftWin.id}`, id); out.loft = id; }
   if (loftWin) {
     loft.tabWin.set(out.tabId, `${out.app}\0${loftWin.id}`);
+    loft.winInfo.set(`${out.app}\0${loftWin.id}`, { want, displayId: h.displayId });
     if (!loft.wins.has(out.app)) loft.wins.set(out.app, new Set());
     loft.wins.get(out.app).add(loftWin.id);
     loftIdle.used.set(`${out.app}\0${loftWin.id}`, Date.now());
@@ -6494,13 +6644,17 @@ async function activateTab(target) {
 
 async function closeTab({ tabId } = {}) {
   if (typeof tabId !== "string" || !tabId) throw new Error("close_tab requires `tabId`");
-  const r = await rt("closeTab", { target: { tabId } });
+  const r = await rt("closeTab", { target: { tabId }, park: loft.tabWin.has(tabId) });
+  if (r && r.loftParked) {
+    const { loftParked: p, ...out } = r;
+    deskPark(`${p.app}\0${p.id}`, p.base);
+    await deskCap();
+    return { ...out, window: true };
+  }
   if (!r || !r.loftClosed) return r;
-  const { loftClosed, ...out } = r, ids = loft.wins.get(loftClosed.app);
-  if (ids) { ids.delete(loftClosed.id); if (!ids.size) loft.wins.delete(loftClosed.app); }
-  const key = `${loftClosed.app}\0${loftClosed.id}`, lid = loft.winLoft.get(key);
-  for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
-  if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
+  const { loftClosed, ...out } = r, lofts = new Set();
+  loftForget(loftClosed.app, loftClosed.id, false, lofts);
+  for (const lid of lofts) await loftRelease(lid);
   return { ...out, window: true };
 }
 
@@ -11390,6 +11544,8 @@ async function handOff(tabId) {
   if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
   for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
   loftIdle.used.delete(key);
+  loft.winInfo.delete(key);
+  loft.parked.delete(key);
   const lid = loft.winLoft.get(key);
   if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
   loftIdleArm(0);
