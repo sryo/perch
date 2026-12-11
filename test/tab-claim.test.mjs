@@ -276,3 +276,17 @@ test("H2 notify {tabId} on a room tab is bad_args: a room reaches the user throu
   assert.equal(r.isError, true);
   assert.match(o, /^error: bad_args: a room tab reaches the user through rooms view/);
 });
+
+// A reused loft tab's handle carries a generation (`~n`) only the server that reused it
+// knows; another server names the tab without it and must still find it held.
+test("a claim holds the tab under any generation of its handle", async () => {
+  const { o: tab } = await me("new_tab", { url: "https://a.test/" });
+  const f = join(home, "run", "tabs", claimFiles()[0]);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), tabId: `${tab.tabId}~1` }));
+  for (const tabId of [tab.tabId, `${tab.tabId}~1`]) {
+    const { o } = await on(other)("eval_js", { script: "return 1", target: { tabId } });
+    assert.match(o, /^error: tab_held: /, tabId);
+  }
+  const rows = (await on(other)("list_tabs", {})).o.tabs;
+  assert.ok(rows.find((t) => t.tabId === tab.tabId).holder, "listed as held");
+});

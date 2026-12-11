@@ -999,3 +999,33 @@ test("D13 loft reuses ids: a desk entry downs its loft only while that id is sti
   await deskReap(Infinity);
   assert.deepEqual(runs().filter((l) => l.startsWith("down ")), []);
 });
+
+test("D14 another perch's parked window is skipped by untargeted calls, and never this perch's to close", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome", wid: 1 }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await loftShutdown();
+  nextServer();
+  world.cg.unshift({ owner: "Google Chrome", wid: 901, x: -1280, y: 0, w: 1280, h: 800 });
+  const e = await call("eval_js", { script: "return location.href" });
+  assert.equal(e.t, "https://u.test/");
+  const c = await call("close_tab", { tabId: a.o.tabId });
+  assert.deepEqual(c.o, { ok: false, error: "last tab in its window; closing it would close the window" });
+  assert.deepEqual(closedWins(), []);
+});
+
+test("D15 at macOS's display limit, parked desk windows (which hold displays) close before perch waits", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await loftShutdown();
+  nextServer();
+  process.env.FAKE_LOFT = "limit";
+  try {
+    const { t } = await call("new_tab", { url: "https://two.test/", loft: "390x844" });
+    assert.match(t, /^error: no_browser: macOS took no more displays/);
+  } finally { delete process.env.FAKE_LOFT; }
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(runs().filter((l) => /^up 390x844/.test(l)).map((l) => /--wait (\d+)/.exec(l)[1]), ["0", "60"]);
+  assert.deepEqual(desk(), []);
+});

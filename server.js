@@ -97,8 +97,15 @@ function jxaRuntime(BROWSERS, HANG) {
   // The windows perch made on the loft (new_tab {loft:true}), as Node knows them:
   // {wins: {app: [window id]}, rects: [every loft they sit on]}, armed on every call once there was one. The
   // user never sees them, so no untargeted call picks one as "the topmost window".
+  // `hide`: other perches' windows on the desk, skipped the same way but never this
+  // server's to close (mineIds).
   let loftOwn = null;
-  const ownedIds = (name) => (loftOwn && loftOwn.wins[name] && loftOwn.wins[name].length ? loftOwn.wins[name] : null);
+  const mineIds = (name) => (loftOwn && loftOwn.wins[name] && loftOwn.wins[name].length ? loftOwn.wins[name] : null);
+  const ownedIds = (name) => {
+    const h = loftOwn && loftOwn.hide && loftOwn.hide[name];
+    if (!h || !h.length) return mineIds(name);
+    return (mineIds(name) || []).concat(h);
+  };
   const centerIn = (r, b) => !!r && b.x + b.w / 2 >= r.x && b.x + b.w / 2 < r.x + r.w && b.y + b.h / 2 >= r.y && b.y + b.h / 2 < r.y + r.h;
   // The position of the app's front window that isn't perch's on the loft: 0 at
   // no cost while it has none there, -1 when every window is perch's.
@@ -3798,8 +3805,8 @@ function jxaRuntime(BROWSERS, HANG) {
       if (n <= 1) {
         // A window perch made on the loft is its own to close with its last tab.
         let wid = null;
-        if (ownedIds(t.app)) { try { wid = String(t.win.id()); } catch (e) {} }
-        if (wid == null || ownedIds(t.app).indexOf(wid) < 0) return { ok: false, error: "last tab in its window; closing it would close the window" };
+        if (mineIds(t.app)) { try { wid = String(t.win.id()); } catch (e) {} }
+        if (wid == null || mineIds(t.app).indexOf(wid) < 0) return { ok: false, error: "last tab in its window; closing it would close the window" };
         const raw = a.park ? parkWin(t.app, t.win, wid) : null;
         if (raw != null) {
           if (t.tabId != null) delete hints[handle(t.app, t.tabId)];
@@ -4578,7 +4585,7 @@ async function rt(fn, args, { raw = false, lane, timeout } = {}) {
   const body = lt ? `var r;try{r=${script}}catch(e){var n0=__perch.takeNote();if(n0&&n0.l)try{e.message="${LATE_ERR}"+JSON.stringify(n0.l)+"${LATE_ERR}"+e.message}catch(x){}throw e}` : `var r=${script};`;
   // Once perch has made a loft window, every call carries the list (loftArm), so
   // each lane knows them; before that the script is byte-identical.
-  const la = loft.ever ? `__perch.loftArm(${JSON.stringify(loftArg())});` : "";
+  const la = loft.ever || deskOthers().length ? `__perch.loftArm(${JSON.stringify(loftArg())});` : "";
   script = `(function(){__perch.takeNote();__perch.lateArm(${JSON.stringify(lt)});${la}${body}var n=__perch.takeNote();return n?"${NOTE}"+JSON.stringify(n)+"${NOTE}"+(r==null?"":typeof r==="string"?r:JSON.stringify(r)):r})()`;
   let out;
   try {
@@ -5083,14 +5090,17 @@ export const tabClaims = {
     if (c && roomOwn(c) && typeof tabId === "string" && !isRoomTab(tabId)) tabClaimSet(tabId, tabClaimNew(tabId, c.browser, url));
   },
 };
-const tabClaimFile = (tabId) => roomFile("tabs", tabId);
+// Keyed by the tab, not its generation (a reused loft tab's `~n`): another server that
+// never saw the reuse names the tab without it, and must still find it held.
+const tabBase = (tabId) => String(tabId).replace(/~\d+$/, "");
+const tabClaimFile = (tabId) => roomFile("tabs", tabBase(tabId));
 const tabClaimLive = (c) => !!c && Date.now() - c.last <= tabClaims.idleMs && pidAlive(c.pid) && pidAlive(c.browser);
 // The tab's claim file while the browser that opened the tab still runs, held or lapsed.
 function tabClaim(tabId) {
   if (typeof tabId !== "string" || isRoomTab(tabId)) return null;
   let c = null;
   try { c = readJson(tabClaimFile(tabId)); } catch {}
-  return c && c.tabId === tabId && pidAlive(c.browser) ? c : null;
+  return c && tabBase(c.tabId) === tabBase(tabId) && pidAlive(c.browser) ? c : null;
 }
 function tabClaimSet(tabId, c) {
   try { if (c) writeJson(tabClaimFile(tabId), c); else rmSync(tabClaimFile(tabId), { force: true }); } catch { return; }
@@ -5111,7 +5121,7 @@ function tabClaimsLive() {
   for (const f of jsonFiles(join(rooms.home, "run", "tabs"))) {
     let c = null;
     try { c = readJson(f); } catch {}
-    if (tabClaimLive(c)) out.set(c.tabId, c);
+    if (tabClaimLive(c)) out.set(tabBase(c.tabId), c);
   }
   return out;
 }
@@ -6183,7 +6193,7 @@ async function listTabs(args = {}) {
   out.total += r.more;
   const claims = out.tabs.length ? tabClaimsLive() : null;
   if (claims && claims.size) for (const t of out.tabs) {
-    const c = claims.get(t.tabId);
+    const c = claims.get(tabBase(t.tabId));
     if (c) { t.holder = `pid ${c.pid}`; if (roomOwn(c)) t.mine = true; }
   }
   if (r.failed) out.warning = r.failed.map((f) => `${f.app} not listed: ${listFailure(f)}`).join("; ");
@@ -6453,8 +6463,17 @@ const loftLabel = () => basename(process.cwd()).replace(/[^A-Za-z0-9._-]+/g, "-"
 // one size never share a frame (perch tells a browser's windows apart by frame).
 async function loftMake(size) {
   const label = loftLabel();
+  const up = (wait) => loftRun(["up", size, "--new", ...(label ? ["--label", label] : []), "--wait", String(wait), "--json"], (wait + 15) * 1000);
   let out;
-  try { out = await loftRun(["up", size, "--new", ...(label ? ["--label", label] : []), "--wait", String(LOFT_WAIT_S), "--json"], (LOFT_WAIT_S + 15) * 1000); } catch (e) {
+  // Parked desk windows hold displays: at macOS's limit they go first, rather than a wait.
+  if (deskParked().length) {
+    try { out = await up(0); } catch (e) {
+      let j = null; try { j = JSON.parse(e.stdout); } catch {}
+      if (j?.code !== "display_limit") out = null;
+      else await deskEvict();
+    }
+  }
+  if (out == null) try { out = await up(LOFT_WAIT_S); } catch (e) {
     if (e.code === "ENOENT") throw new Error(`no_browser: loft:"${size}" makes a loft, which needs loft installed (github.com/sryo/loft)`);
     let j = null; try { j = JSON.parse(e.stdout); } catch {}
     if (j?.code === "bad_size") throw new Error(`bad_args: ${j.error}`);
@@ -6607,6 +6626,17 @@ const DESK_MAX = 4;
 const deskPath = () => join(rooms.home, "run", "loft-desk.json");
 const deskReaperPath = () => join(rooms.home, "run", "loft-reaper.json");
 const deskGone = [];
+// Other perches' desk windows (parked, or theirs), read again only when the file changed.
+const deskSeen = { mtime: -1, wins: [] };
+function deskOthers() {
+  let m = 0;
+  try { m = statSync(deskPath()).mtimeMs; } catch { deskSeen.mtime = -1; deskSeen.wins = []; return []; }
+  if (m !== deskSeen.mtime) {
+    deskSeen.mtime = m;
+    try { deskSeen.wins = readJson(deskPath())?.wins || []; } catch { deskSeen.wins = []; }
+  }
+  return deskSeen.wins.filter((w) => w.pid !== process.pid);
+}
 async function deskChange(update) {
   try {
     const r = await roomFileChange(deskPath(), (s) => {
@@ -6626,6 +6656,13 @@ async function deskFlush() {
 async function deskAdd(w) {
   await deskChange((d) => { d.wins = d.wins.filter((x) => !sameWin(x, w)); d.wins.push(w); });
   deskReaperEnsure();
+}
+const deskParked = () => deskOthers().filter((w) => w.pid == null);
+// Closes every parked desk window, and its loft.
+async function deskEvict() {
+  const gone = [];
+  await deskChange((d) => { d.wins = d.wins.filter((w) => { if (w.pid == null) gone.push(w); return w.pid != null; }); });
+  if (gone.length) await deskClose(gone);
 }
 // Closes desk windows past their time or whose server is gone, and the parked ones
 // past DESK_MAX (the soonest due first); answers how many went.
@@ -6755,7 +6792,14 @@ export function loftHolder(id = "default") {
 function loftArg() {
   const wins = {};
   for (const [app, ids] of loft.wins) wins[app] = [...ids];
-  return { wins, rects: loft.rects, displays: loft.displays, gens: Object.fromEntries(loft.gens) };
+  const out = { wins, rects: loft.rects, displays: loft.displays, gens: Object.fromEntries(loft.gens) };
+  const others = deskOthers();
+  if (others.length) {
+    out.hide = {};
+    for (const w of others) if (!(wins[w.app] || []).includes(w.id)) (out.hide[w.app] ||= []).push(w.id);
+    out.rects = loft.rects.concat(others.map((w) => w.rect).filter(Boolean));
+  }
+  return out;
 }
 async function loftTab(url, app, from, label, onLoft) {
   let id = loftId(onLoft);
