@@ -20,7 +20,7 @@ if (!argv.includes("--yes") || !tabArg) {
   console.error("open-tab-live clicks one button on a scratch tab you name; run it as: node scripts/open-tab-live.mjs --yes --tab <tabId>");
   process.exit(2);
 }
-const APP = { canary: "Google Chrome Canary", chrome: "Google Chrome", arc: "Arc", safari: "Safari" }[tabArg.split(":")[0]];
+const APP = { canary: "Google Chrome Canary", chrome: "Google Chrome", safari: "Safari" }[tabArg.split(":")[0]];
 if (!APP) { console.error(`unknown browser in ${tabArg}`); process.exit(2); }
 const jxa = (src) => execFileSync("osascript", ["-l", "JavaScript", "-e", src], { encoding: "utf8" }).trim();
 const frontPid = () => Number(jxa(`ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier`));

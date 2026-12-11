@@ -7,7 +7,6 @@ import { JXA_PRELUDE, DAEMONS, handleCall } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 
 const chrome = (windows, extra = {}) => ({ name: "Google Chrome", kind: "chrome", windows, ...extra });
-const arc = (windows, extra = {}) => ({ name: "Arc", kind: "arc", windows, ...extra });
 const safari = (windows, extra = {}) => ({ name: "Safari", kind: "safari", windows, ...extra });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
@@ -32,7 +31,6 @@ const noActivate = () => assert.deepEqual(world.log.filter(([k]) => k === "activ
 
 const cases = [
   ["Chrome", chrome, "Google Chrome", "t1", "win.activeTabIndex="],
-  ["Arc", arc, "Arc", "t1", "tab.select"],
   ["Safari", safari, "Safari", "t1", "win.currentTab="],
 ];
 
@@ -72,29 +70,13 @@ test("new_tab adds no warning when the browser was already in front", async () =
   assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:new2" });
 });
 
-test("new_tab says when the new tab is left unshown where page tools need it shown, and only there", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(2, "a") }], { selectOnCreate: true })], cg: [{ owner: "Terminal" }, { owner: "Arc" }] });
-  const { o } = await call("new_tab", { app: "Arc", url: "https://n.test/" });
-  assert.equal(o.shown, false);
-  assert.match(o.note, /tab_not_visible.*activate_tab.*user is away.*navigate a tab its window shows/);
-  assert.equal(shown("Arc"), "a0");
-  const snap = await call("get_text", { target: { tabId: o.tabId } });
-  assert.match(snap.t, /^error: tab_not_visible: /, "the note describes what the next page call gets");
-
+test("new_tab in the background on Chrome answers with no note", async () => {
   install({ browsers: [chrome([{ id: 1, active: 0, tabs: tabs(2) }])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
   const c = await call("new_tab", { app: "Google Chrome", url: "https://n.test/" });
   assert.deepEqual(Object.keys(c.o).sort(), ["app", "tabId"], "a tab page JS reaches in the background needs no note");
 });
 
-test("new_tab in an Arc window that shows no tab creates the tab and selects nothing", async () => {
-  install({ browsers: [arc([{ id: "A", active: null, tabs: tabs(1, "a") }])], cg: [{ owner: "Terminal" }, { owner: "Arc" }] });
-  const { r, o } = await call("new_tab", { app: "Arc", url: "https://n.test/" });
-  assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.equal(o.tabId, "arc:new1");
-  assert.equal(world.counts["tab.select"], undefined);
-});
-
-for (const [label, make, app, url] of [["Chrome", chrome, "Google Chrome", "https://n.test/"], ["Arc", arc, "Arc", "https://n.test/"], ["Arc about:", arc, "Arc", "about:blank"]]) {
+for (const [label, make, app, url] of [["Chrome", chrome, "Google Chrome", "https://n.test/"]]) {
   test(`new_tab fails with no_browser when ${label} silently makes no tab`, async () => {
     install({ browsers: [make([{ id: 1, active: 0, tabs: tabs(2) }], { dropOnCreate: true })], cg: [{ owner: "Terminal" }, { owner: app }] });
     const { r, t } = await call("new_tab", { app, url });

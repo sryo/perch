@@ -248,16 +248,16 @@ test("the served fixture is on loopback for a browser and on the VM bridge for a
 
 test("parseArgs reads --app, --reps, --out with defaults", () => {
   assert.deepEqual(parseArgs(["--app", "canary"]), { app: "canary", reps: 10, out: join(expectedRunsDir(), "compare.json"), activate: false, fium: undefined, fixture: undefined });
-  assert.deepEqual(parseArgs(["--app", "arc", "--reps", "3", "--out", "x.json", "--activate", "--fium", "h.json"]), { app: "arc", reps: 3, out: "x.json", activate: true, fium: "h.json", fixture: undefined });
+  assert.deepEqual(parseArgs(["--app", "chrome", "--reps", "3", "--out", "x.json", "--activate", "--fium", "h.json"]), { app: "chrome", reps: 3, out: "x.json", activate: true, fium: "h.json", fixture: undefined });
   assert.equal(parseArgs(["--app", "room:main", "--fixture", "http://192.168.64.1:8787/fixture.html"]).fixture, "http://192.168.64.1:8787/fixture.html");
   assert.throws(() => parseArgs([]), /--app/);
-  assert.throws(() => parseArgs(["--app", "arc", "--reps", "0"]), /--reps/);
+  assert.throws(() => parseArgs(["--app", "chrome", "--reps", "0"]), /--reps/);
 });
 
 test("parseArgs lets a repeated flag's last value win, as bench.mjs does", () => {
-  const args = parseArgs(["--app", "canary", "--reps", "5", "--out", "a.json", "--app", "arc", "--reps", "2", "--out", "b.json"]);
-  assert.deepEqual(args, { app: "arc", reps: 2, out: "b.json", activate: false, fium: undefined, fixture: undefined });
-  assert.throws(() => parseArgs(["--app", "arc", "--reps", "3", "--reps", "0"]), /--reps/);
+  const args = parseArgs(["--app", "canary", "--reps", "5", "--out", "a.json", "--app", "chrome", "--reps", "2", "--out", "b.json"]);
+  assert.deepEqual(args, { app: "chrome", reps: 2, out: "b.json", activate: false, fium: undefined, fixture: undefined });
+  assert.throws(() => parseArgs(["--app", "chrome", "--reps", "3", "--reps", "0"]), /--reps/);
 });
 
 // --fium: the run in fium's format (fium RULES.md K2), so `fium compare` gates

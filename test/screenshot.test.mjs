@@ -28,7 +28,6 @@ const canary = () => install({
   browsers: [{ name: CANARY, kind: "chrome", windows: [{ id: 1, active: 0, x: 10, y: 20, w: 800, h: 600, tabs: tabs(1) }] }],
   cg: [{ owner: CANARY, pid: 4242, wid: 77, x: 10, y: 0, w: 800, h: 620 }],
 });
-const arc = (windows, cg) => install({ browsers: [{ name: "Arc", kind: "arc", windows }], cg });
 const geom = (target) => JSON.parse(world.run(`JSON.stringify(__perch.shotGeom(${JSON.stringify({ target })}))`));
 const geomErr = (target) => { try { geom(target); } catch (e) { return String(e.message); } return "no error"; };
 
@@ -378,49 +377,6 @@ test("screenshot runs no page JS, so the dialog watchdog never probes for it", a
   const r = await handleCall("screenshot", {});
   assert.match(r.content[0].text, /^error: timeout/);
   assert.equal(probes, 0);
-});
-
-// ---- Arc: the window is matched by title ----
-
-test("Arc screenshot geometry costs one Apple Event beyond resolving the tab", () => {
-  arc([{ id: "W1", active: 0, name: "Docs", tabs: tabs(1, "a") }, { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") }],
-    [{ owner: "Arc", wid: 10, name: "Mail" }, { owner: "Arc", wid: 11, name: "Docs" }]);
-  const g = geom({});
-  assert.equal(g.windowNumber, 11);
-  // resolve: the front window's activeTab.id; geometry: windows.name().
-  assert.deepEqual(world.aeBy("Arc"), ["tab.id", "windows.name()(Arc)"]);
-});
-
-test("an Arc tab its hint proved shown is not read again for a background screenshot", () => {
-  arc([{ id: "W1", active: 0, name: "Docs", tabs: tabs(1, "a") }, { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") }],
-    [{ owner: "Arc", wid: 10, name: "Mail" }, { owner: "Arc", wid: 11, name: "Docs" }]);
-  world.run(`JSON.stringify(__perch.listTabs({}))`);
-  world.reset();
-  const g = geom({ tabId: "arc:b0" });
-  assert.equal(g.windowNumber, 10);
-  // resolve: the hinted window's activeTab.id; geometry: windows.name().
-  assert.deepEqual(world.aeBy("Arc"), ["tab.id", "windows.name()(Arc)"]);
-});
-
-test("Arc: a minimized window is window_offscreen, never another window's CG entry", () => {
-  const wins = [{ id: "W1", active: 0, name: "Docs", tabs: tabs(1, "a") }, { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") }];
-  // W1 (Docs) is minimized: only Mail is on screen.
-  arc(wins, [{ owner: "Arc", wid: 10, name: "Mail" }]);
-  assert.match(geomErr({ windowId: "W1" }), /^window_offscreen: /);
-  assert.equal(geom({ windowId: "W2" }).windowNumber, 10);
-  // Two windows titled Mail, one minimized: which CG entry is whose is unknowable.
-  arc([{ id: "W1", active: 0, name: "Mail", tabs: tabs(1, "a") }, { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") }], [{ owner: "Arc", wid: 10, name: "Mail" }]);
-  assert.match(geomErr({ windowId: "W1" }), /^window_offscreen: /);
-  assert.match(geomErr({ windowId: "W2" }), /^window_offscreen: /);
-});
-
-test("Arc without CG window titles pairs windows by position only while every window is on screen", () => {
-  const wins = [{ id: "W1", active: 0, name: "Docs", tabs: tabs(1, "a") }, { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") }];
-  arc(wins, [{ owner: "Arc", wid: 10 }, { owner: "Arc", wid: 11 }]);
-  assert.deepEqual([geom({ windowId: "W1" }).windowNumber, geom({ windowId: "W2" }).windowNumber], [10, 11]);
-  arc(wins, [{ owner: "Arc", wid: 11 }]);
-  assert.match(geomErr({ windowId: "W1" }), /^window_offscreen: /);
-  assert.match(geomErr({ windowId: "W2" }), /^window_offscreen: /);
 });
 
 // ---- Chromium and Safari: the window is matched by frame ----

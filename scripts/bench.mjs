@@ -4,7 +4,7 @@
 // like-for-like across runs. The rows run on an existing scratch tab, which is
 // navigated to the fixture and back; the bench never opens, closes or activates a tab.
 //   node scripts/bench.mjs [--app canary] [--tab <tabId>] [--runs 20] [--out ~/.fium/runs/perch/bench.json] [--compare bench/baseline.json]
-// --app benches that browser; npm run bench passes --app canary; npm run bench -- --app arc overrides it.
+// --app benches that browser; npm run bench passes --app canary; npm run bench -- --app safari overrides it.
 // The scratch tab is an about:blank tab of that browser, the one its window shows
 // if any (screenshot rows need a shown tab), or --tab: any http(s)/about:blank tab.
 // Runs land in ~/.fium/runs/perch/ and compare against bench/baseline.json;
@@ -30,7 +30,7 @@ import { tmpdir, homedir } from "node:os";
 import { connect, text, ROOT, runsDir, SCHEMA_BUDGET } from "./mcp-client.mjs";
 import { recordLock, lockTotals } from "./versions-lib.mjs";
 
-// The last occurrence of a flag wins, so `npm run bench -- --app arc` overrides
+// The last occurrence of a flag wins, so `npm run bench -- --app safari` overrides
 // the --app canary that the npm script passes first.
 export function parseArgs(argv) {
   const opt = (k, d) => { const i = argv.lastIndexOf(k); return i >= 0 ? argv[i + 1] : d; };

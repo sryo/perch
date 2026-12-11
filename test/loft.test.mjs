@@ -17,7 +17,6 @@ const LOFT_DISPLAY = { id: 77, ...RECT, vendor: 0x6c66, product: 0x7466 };
 const DOWN = "error: no_browser: the loft is down; ask for a size and perch makes one: new_tab {url, loft:\"1280x800\"}";
 const chrome = (windows, extra = {}) => ({ name: "Google Chrome", kind: "chrome", windows, ...extra });
 const safari = (windows, extra = {}) => ({ name: "Safari", kind: "safari", windows, ...extra });
-const arc = (windows, extra = {}) => ({ name: "Arc", kind: "arc", windows, ...extra });
 const userWin = (p = "u") => ({ id: 1, active: 0, tabs: [{ url: `https://${p}.test/`, title: p, id: p }] });
 
 let world, home;
@@ -165,15 +164,15 @@ test("F1 without the focus grant, a loft window opens in Safari instead of askin
   void asked;
 });
 
-test("F1 a named browser falls back too, Arc included; with the grant, the named browser is used", async () => {
-  for (const [app, spec] of [["Google Chrome", chrome([userWin()])], ["Arc", arc([userWin()])]]) {
-    focus.granted = app === "Arc";
+test("F1 a named browser falls back too; with the grant, the named browser is used", async () => {
+  for (const [app, spec] of [["Google Chrome", chrome([userWin()])]]) {
+    focus.granted = false;
     install({ browsers: [spec, safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: app }, { owner: "Safari" }] });
     holder();
     const { r, o } = await call("new_tab", { app, url: "https://job.test/", loft: true });
     assert.equal(r.isError, undefined, `${app}: ${JSON.stringify(o)}`);
     assert.equal(o.app, "Safari", app);
-    assert.match(o.note, app === "Arc" ? /^opened in Safari: Arc can't place a window on the loft/ : /^opened in Safari: Google Chrome would have come/, app);
+    assert.match(o.note, /^opened in Safari: Google Chrome would have come/, app);
   }
   focus.granted = true;
   install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
@@ -254,15 +253,6 @@ test("A2 a user watching a video is present however long the input was quiet; an
   assert.equal(o.app, "Google Chrome", JSON.stringify(o));
 });
 
-test("A2 Arc goes to Safari even while the user is away: it can't place a window", async () => {
-  focus.granted = false;
-  install({ browsers: [arc([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Arc" }, { owner: "Safari" }] });
-  world.state.idleSecs = 900;
-  holder();
-  const { o } = await call("new_tab", { app: "Arc", url: "https://job.test/", loft: true });
-  assert.equal(o.app, "Safari");
-});
-
 test("F2 Safari not running is started in the background first; a launch that fails says so", async () => {
   focus.granted = false;
   const saf = safari([], { running: false });
@@ -294,15 +284,6 @@ test("R1 a raise perch couldn't prevent is reported", async () => {
   holder();
   const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
   assert.equal(o.warning, "creating the window brought the browser to the front");
-});
-
-test("R1 Arc can't place a window, so with no Safari to fall back to it is refused with nothing made", async () => {
-  loft.safari = { launch: async () => { throw new Error("no Safari"); } };
-  install({ browsers: [arc([userWin()])], cg: [{ owner: "Arc" }] });
-  holder();
-  const { t } = await call("new_tab", { app: "Arc", url: "https://job.test/", loft: true });
-  assert.match(t, /^error: no_browser: Arc can't place a window, so it can't open one on the loft; use another browser/);
-  assert.deepEqual(made(), []);
 });
 
 test("R1 loft:true takes no from, label or room", async () => {
@@ -656,9 +637,9 @@ test("F2 once perch's window is made in a Safari it started, the sweep runs know
 test("F5 a site a room is signed in to is not handed to Safari: no_browser naming the room, nothing made", async () => {
   mkdirSync(rooms.home, { recursive: true });
   writeFileSync(join(rooms.home, "rooms.json"), JSON.stringify({ version: 1, rooms: { main: { name: "main", cdp: { host: "127.0.0.1", port: 1, token: "t" }, sites: [{ origin: "https://www.figma.com", url: "https://www.figma.com/files" }] } } }));
-  const WHY = /^error: no_browser: (Google Chrome would have come to the front, and the user hasn't allowed focus|Arc can't place a window on the loft), and Safari, which wouldn't, has none of the user's sign-ins; room:main is signed in to www\.figma\.com, so open it there: new_tab \{url, app:"room:main"\}$/;
-  for (const [app, spec, loftArg] of [["Google Chrome", chrome([userWin()]), true], ["Arc", arc([userWin()]), true]]) {
-    focus.granted = app === "Arc";
+  const WHY = /^error: no_browser: Google Chrome would have come to the front, and the user hasn't allowed focus, and Safari, which wouldn't, has none of the user's sign-ins; room:main is signed in to www\.figma\.com, so open it there: new_tab \{url, app:"room:main"\}$/;
+  for (const [app, spec, loftArg] of [["Google Chrome", chrome([userWin()]), true]]) {
+    focus.granted = false;
     install({ browsers: [spec, safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: app }, { owner: "Safari" }] });
     holder();
     const { t } = await call("new_tab", { app, url: "https://www.figma.com/design/abc", loft: loftArg });

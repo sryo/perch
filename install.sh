@@ -223,7 +223,7 @@ function clients(uninstall) {
 // Permission check. Reads only: no Apple Event to a browser that isn't running (JXA
 // would launch it), only the tab each window already shows, and never the prompting
 // variants of the Accessibility and Screen Recording checks.
-const BROWSERS = [["Google Chrome","chrome","com.google.Chrome"],["Google Chrome Beta","chrome","com.google.Chrome.beta"],["Google Chrome Canary","chrome","com.google.Chrome.canary"],["Brave Browser","chrome","com.brave.Browser"],["Microsoft Edge","chrome","com.microsoft.edgemac"],["Vivaldi","chrome","com.vivaldi.Vivaldi"],["Helium","chrome","net.imput.helium"],["Arc","arc","company.thebrowser.Browser"],["Safari","safari","com.apple.Safari"]];
+const BROWSERS = [["Google Chrome","chrome","com.google.Chrome"],["Google Chrome Beta","chrome","com.google.Chrome.beta"],["Google Chrome Canary","chrome","com.google.Chrome.canary"],["Brave Browser","chrome","com.brave.Browser"],["Microsoft Edge","chrome","com.microsoft.edgemac"],["Vivaldi","chrome","com.vivaldi.Vivaldi"],["Helium","chrome","net.imput.helium"],["Safari","safari","com.apple.Safari"]];
 const ERR_JS_OFF = "JavaScript-from-AppleEvents is off. Enable it: Chromium-family → View > Developer > Allow JavaScript from Apple Events. Safari → Settings > Advanced > Show Develop menu, then Develop > Allow JavaScript from Apple Events.";
 const ERR_AUTOMATION = "Automation permission denied. Grant it in System Settings > Privacy & Security > Automation, ticking the target browser under the app running perch.";
 const PANE = (p) => `x-apple.systempreferences:com.apple.preference.security?Privacy_${p}`;

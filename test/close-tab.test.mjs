@@ -7,7 +7,6 @@ import { makeWorld } from "./fakes/jxa-world.mjs";
 
 const chrome = (windows) => ({ name: "Google Chrome", kind: "chrome", windows });
 const safari = (windows) => ({ name: "Safari", kind: "safari", windows });
-const arc = (windows) => ({ name: "Arc", kind: "arc", windows });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
 let world;
@@ -36,7 +35,7 @@ const NOT_AE = /^(win\.tabs|tabs\.byId|win\.activeTab|windows\[\d+\]\(.*\)|Appli
 const appleEvents = () => Object.entries(world.counts).filter(([k]) => !NOT_AE.test(k)).reduce((s, [, n]) => s + n, 0);
 const breakdown = () => JSON.stringify(Object.fromEntries(Object.entries(world.counts).filter(([k]) => !NOT_AE.test(k))));
 
-for (const [label, make, app] of [["Chrome", chrome, "Google Chrome"], ["Arc", arc, "Arc"], ["Safari", safari, "Safari"]]) {
+for (const [label, make, app] of [["Chrome", chrome, "Google Chrome"], ["Safari", safari, "Safari"]]) {
   test(`close_tab closes the handle's ${label} tab and keeps the shown tab shown`, async () => {
     install({ browsers: [make([{ id: 1, active: 0, tabs: tabs(3) }])], cg: [{ owner: "Finder" }, { owner: app }] });
     const h = await handleFor(app, "t1.test");

@@ -9,20 +9,17 @@ import { JXA_PRELUDE, DAEMONS, HANDLERS, handleCall } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 
 const chrome = (windows) => ({ name: "Google Chrome", kind: "chrome", windows });
-const arc = (windows) => ({ name: "Arc", kind: "arc", windows });
 const safari = (windows) => ({ name: "Safari", kind: "safari", windows });
 const two = (p, ids) => [{ url: `https://${p}0.test/`, title: `${p}0`, id: ids[0] }, { url: `https://${p}1.test/`, title: `${p}1`, id: ids[1] }];
 
 const FIXTURES = {
   chrome: () => ({ browsers: [chrome([{ id: 1, active: 0, tabs: two("c", [7, 8]) }])], cg: [{ owner: "Google Chrome" }] }),
   chromeAway: () => ({ browsers: [chrome([{ id: 1, active: 0, tabs: two("c", [7, 8]) }])], cg: [{ owner: "Finder", pid: 50 }, { owner: "Google Chrome" }] }),
-  arc: () => ({ browsers: [arc([{ id: "A", active: 0, tabs: two("a", ["a0", "a1"]) }])], cg: [{ owner: "Arc" }] }),
   safari: () => ({ browsers: [safari([{ id: 3, active: 0, tabs: two("s", ["s0", "s1"]) }])], cg: [{ owner: "Safari" }] }),
 };
 
 const CASES = [
   ["new_tab chrome", "chrome", "new_tab", { app: "Google Chrome" }],
-  ["new_tab arc", "arc", "new_tab", { app: "Arc" }],
   ["new_tab safari", "safari", "new_tab", { app: "Safari" }],
   ["navigate chrome front tab", "chrome", "navigate", {}],
   ["navigate chrome background tab", "chrome", "navigate", { target: { tabId: "chrome:8" } }],
@@ -67,26 +64,27 @@ const REFUSED = [
 // when it began reading windows' minimized state in place of their count, and
 // Chrome's again when the fake world began raising Chromium on tab creation, as live.
 // Chrome navigate's when it stopped reading the window id (text and log unchanged).
+// Navigate's from the front tab when Arc left the browsers checked (one running
+// check fewer; text and log unchanged).
 const BEFORE = Object.fromEntries(Object.entries({
   "new_tab chrome": { "https://n.test/": "07caf878f14b", "HTTP://N.TEST/": "ab47014fc17a", "about:blank": "0f9e2d9471ab", "ABOUT:BLANK": "369770c64a95", "(none)": "0f9e2d9471ab" },
-  "new_tab arc": { "https://n.test/": "32d7b5a7557a", "HTTP://N.TEST/": "21e8434d720f", "about:blank": "0354ec4e21ed", "ABOUT:BLANK": "042df259d90f", "(none)": "0354ec4e21ed" },
   "new_tab safari": { "https://n.test/": "a442fa9988eb", "HTTP://N.TEST/": "bbe3fbdb9b33", "about:blank": "ca0c6f0313ea", "ABOUT:BLANK": "b41edd7cb195", "(none)": "ca0c6f0313ea" },
-  "navigate chrome front tab": { "https://n.test/": "268647c43fd3", "HTTP://N.TEST/": "0582fb11c98d", "about:blank": "49712b9a5d83", "ABOUT:BLANK": "94af204666f0" },
+  "navigate chrome front tab": { "https://n.test/": "771f11b5ae25", "HTTP://N.TEST/": "d27e64138a9a", "about:blank": "5f049e7d3fba", "ABOUT:BLANK": "ab9101850e22" },
   "navigate chrome background tab": { "https://n.test/": "194cc189cf4e", "HTTP://N.TEST/": "296e634eb520", "about:blank": "e476326487d7", "ABOUT:BLANK": "0fa5b071bf14" },
-  "navigate safari": { "https://n.test/": "6560667c3c98", "HTTP://N.TEST/": "6cbc69b72435", "about:blank": "feb480f7f3cc", "ABOUT:BLANK": "0afa9e7f5461" },
-  "navigate raise:true": { "https://n.test/": "268647c43fd3", "HTTP://N.TEST/": "0582fb11c98d", "about:blank": "49712b9a5d83", "ABOUT:BLANK": "94af204666f0" },
+  "navigate safari": { "https://n.test/": "71a620cea530", "HTTP://N.TEST/": "cd4249e2df0d", "about:blank": "4ec7a36a3a35", "ABOUT:BLANK": "f388edba5233" },
+  "navigate raise:true": { "https://n.test/": "771f11b5ae25", "HTTP://N.TEST/": "d27e64138a9a", "about:blank": "5f049e7d3fba", "ABOUT:BLANK": "ab9101850e22" },
 }).flatMap(([c, o]) => Object.entries(o).map(([u, h]) => [`${c}|${u}`, h])));
 
 // The same calls with a file: url before the policy existed. navigate from a
-// window behind another app still needs raise:true.
+// window behind another app still needs raise:true. Navigate's re-recorded when
+// Arc left the browsers checked.
 const FILE_BEFORE = {
   "new_tab chrome": ["0c42ae4c69d7", "7f96a6586d08"],
-  "new_tab arc": ["ae396e9161d7", "1642cc6fc3a2"],
   "new_tab safari": ["e7f6cd34f578", "09bb5cbf4c97"],
-  "navigate chrome front tab": ["36d9d9a81238", "7edc515fd553"],
+  "navigate chrome front tab": ["58706909f59b", "747a0a403b10"],
   "navigate chrome background tab": ["65deeea28c61", "b8ff80feb19f"],
-  "navigate safari": ["32f5fc58fc63", "070d89d84f8e"],
-  "navigate raise:true": ["0f3ceda449f3", "dc424b4e63be"],
+  "navigate safari": ["bdf5b7cfc8ca", "66a3dd292702"],
+  "navigate raise:true": ["eebdc0ece1ee", "49e389a4aae5"],
 };
 
 const ACCEPTED = ["https://n.test/", "HTTP://N.TEST/", "about:blank", "ABOUT:BLANK", " https://n.test/ "];
@@ -153,7 +151,7 @@ test("navigate to a file: url from a window behind another app still needs raise
   const { seen, hash } = await observe("chromeAway", "navigate", { url: "file:///tmp/p.html" });
   assert.match(seen.text, /^error: tab_not_visible: .*raise:true/);
   assert.equal(seen.counts["tab.url="], undefined);
-  assert.equal(hash, "2186f9c6c3b8", JSON.stringify(seen));
+  assert.equal(hash, "6314285ef920", JSON.stringify(seen));
 });
 
 test("the runtime refuses a raw call with a url it must not load, before any Apple Event", () => {
@@ -189,5 +187,5 @@ test("the runtime's url sinks are the reviewed ones", async () => {
     if (m) fn = m[1] || m[2];
     for (const _ of l.matchAll(SINK)) found[fn] = (found[fn] || 0) + 1;
   }
-  assert.deepEqual(found, { navigate: 3, newTab: 6, loftWindow: 2 });
+  assert.deepEqual(found, { navigate: 2, newTab: 4, loftWindow: 2 });
 });

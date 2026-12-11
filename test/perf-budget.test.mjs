@@ -13,7 +13,6 @@ import { page, deliverPress } from "./helpers/page.mjs";
 
 const chrome = (windows, extra = {}) => ({ name: "Google Chrome", kind: "chrome", windows, ...extra });
 const safari = (windows, extra = {}) => ({ name: "Safari", kind: "safari", windows, ...extra });
-const arc = (windows, extra = {}) => ({ name: "Arc", kind: "arc", windows, ...extra });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
 let world;
@@ -205,34 +204,15 @@ test("list_tabs reads every window of a browser in bulk", async () => {
   }
 });
 
-test("list_tabs reads every Arc window in bulk, in sidebar order", async () => {
-  const shared = tabs(3, "b");
-  install({
-    browsers: [arc([
-      { id: "W1", active: 1, sidebar: ["a1", "a0"], tabs: [...tabs(2, "a"), { url: "https://f.test/", title: "f", id: "f", location: "topApp" }] },
-      { id: "W2", active: 0, tabs: shared },
-      { id: "W3", active: 2, tabs: shared },
-      { id: "W4", active: null, tabs: [] },
-    ])],
-    cg: [{ owner: "Arc" }],
-  });
-  const { o } = await call("list_tabs", { app: "Arc" });
-  assert.deepEqual(o.tabs.map((t) => [t.tabId, !!t.active, !!t.favorite]), [
-    ["arc:f", false, true], ["arc:a1", true, false], ["arc:a0", false, false],
-    ["arc:b0", true, false], ["arc:b1", false, false], ["arc:b2", true, false],
-  ]);
-  assert.ok(appleEvents() <= 6, breakdown());
-});
-
 test("list_tabs with urlContains stops at one read for a browser with no match", async () => {
   install({
-    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(3, "c") }]), arc([{ id: "A", active: 0, tabs: tabs(3, "a") }]), safari([{ id: 3, active: 1, tabs: tabs(2, "s") }])],
-    cg: [{ owner: "Google Chrome" }, { owner: "Arc" }, { owner: "Safari" }],
+    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(3, "c") }]), safari([{ id: 3, active: 1, tabs: tabs(2, "s") }])],
+    cg: [{ owner: "Google Chrome" }, { owner: "Safari" }],
   });
   const { o } = await call("list_tabs", { urlContains: "S1.test" });
   assert.deepEqual(o.tabs.map((t) => [t.app, t.url, !!t.active]), [["Safari", "https://s1.test/", true]]);
   assert.equal(o.total, 1);
-  assert.ok(appleEvents() <= 1 + 1 + 4, breakdown());
+  assert.ok(appleEvents() <= 1 + 4, breakdown());
 });
 
 // JXA launches an app whose windows are touched, so a remembered tab must not
@@ -253,13 +233,13 @@ test("a remembered tab never launches a browser that has quit", async () => {
 });
 
 // list_tabs only reads (GOALS.md goal 1): a browser running in the background,
-// off screen (Arc), is listed without being activated, and a quit one (Chrome)
+// off screen (Safari), is listed without being activated, and a quit one (Chrome)
 // gets no event, which would launch it.
 test("list_tabs never activates a background browser or touches a quit one", async () => {
-  const a = arc([{ id: 5, active: 0, tabs: tabs(2, "a") }]), c = chrome([{ id: 1, active: 0, tabs: tabs(1, "c") }], { running: false });
+  const a = safari([{ id: 5, active: 0, tabs: tabs(2, "a") }]), c = chrome([{ id: 1, active: 0, tabs: tabs(1, "c") }], { running: false });
   install({ browsers: [a, c], cg: [{ owner: "Terminal" }] });
   const rows = await listed(null);
-  assert.deepEqual([...new Set(rows.map((t) => t.app))], ["Arc"]);
+  assert.deepEqual([...new Set(rows.map((t) => t.app))], ["Safari"]);
   assert.equal(world.log.filter((e) => e[0] === "activate").length, 0, "no browser activated");
   assert.deepEqual(Object.keys(world.counts).filter((k) => k.includes("Google Chrome") && !/^(running|Application)\(/.test(k)), [], breakdown());
 });
@@ -267,10 +247,10 @@ test("list_tabs never activates a background browser or touches a quit one", asy
 // new_tab reads the shown tab before and after creating and sends one selection
 // only when the browser moved it: at most 3 Apple Events over creation itself.
 test("new_tab costs a fixed number of Apple Events, one more when the browser selects the new tab", async () => {
-  // Creation alone is 3 (Chrome, plus one bounded execute: its page loads an http(s) url, which a url set from outside would raise),
-  // 5 (Arc, about: loads after its new-tab page) and 3 (Safari: one url read gives the new tab's index and URL).
+  // Creation alone is 3 (Chrome, plus one bounded execute: its page loads an http(s) url, which a url set from outside would raise)
+  // and 3 (Safari: one url read gives the new tab's index and URL).
   // The fake counts the bounded execute twice (NSAppleScript and tab.execute).
-  for (const [make, app, url, n] of [[chrome, "Google Chrome", "https://n.test/", 7], [arc, "Arc", "about:blank", 7], [safari, "Safari", "https://n.test/", 5]]) {
+  for (const [make, app, url, n] of [[chrome, "Google Chrome", "https://n.test/", 7], [safari, "Safari", "https://n.test/", 5]]) {
     for (const selectOnCreate of [false, true]) {
       install({ browsers: [make([{ id: 1, active: 0, tabs: tabs(2) }], { selectOnCreate })], cg: [{ owner: "Terminal" }, { owner: app }] });
       await call("new_tab", { app, url });
@@ -439,18 +419,16 @@ test("select {trusted} typing into a background picker costs a fixed number of A
 
 // Rows past `limit` are never returned, but `total` still counts them. A browser
 // reached once the limit is full only needs its tabs counted: one read per filter
-// (urls when there is none), plus Arc's tab ids, since its windows share tabs.
+// (urls when there is none).
 test("list_tabs only counts the tabs of browsers reached past its limit", async () => {
-  const shared = tabs(4, "a");
   const spec = () => ({
     browsers: [
       chrome([{ id: 1, active: 1, tabs: tabs(3, "c") }]),
-      arc([{ id: "W1", active: 0, tabs: shared }, { id: "W2", active: 1, tabs: shared }]),
       safari([{ id: 3, active: 0, tabs: tabs(2, "s") }, { id: 4, active: 0, tabs: [{ url: "https://x.test/", title: "S0", id: "x" }] }]),
     ],
-    cg: [{ owner: "Google Chrome" }, { owner: "Arc" }, { owner: "Safari" }],
+    cg: [{ owner: "Google Chrome" }, { owner: "Safari" }],
   });
-  for (const [args, budget] of [[{ limit: 2 }, 4 + 1 + 1], [{ limit: 1, urlContains: "0.test" }, 4 + 2 + 1], [{ limit: 0, titleContains: "s0" }, 1 + 2 + 1]]) {
+  for (const [args, budget] of [[{ limit: 2 }, 4 + 1], [{ limit: 1, urlContains: "0.test" }, 4 + 1], [{ limit: 0, titleContains: "s0" }, 1 + 1]]) {
     install(spec());
     const full = (await call("list_tabs", { ...args, limit: 1000 })).o;
     world.reset();
@@ -460,11 +438,10 @@ test("list_tabs only counts the tabs of browsers reached past its limit", async 
   }
 });
 
-// Window geometry: Chromium and Safari answer `bounds` and fail `position`, and
-// Arc answers neither (its frame comes from its CG entry). A failed read still
-// costs an Apple Event, so screenshots and trusted input ask once, or not at all.
-test("window geometry is one Apple Event, none on Arc", () => {
-  for (const [make, owner, reads] of [[chrome, "Google Chrome", { bounds: 1 }], [safari, "Safari", { bounds: 1 }], [arc, "Arc", {}]]) {
+// Window geometry: Chromium and Safari answer `bounds` and fail `position`. A
+// failed read still costs an Apple Event, so screenshots and trusted input ask once.
+test("window geometry is one Apple Event", () => {
+  for (const [make, owner, reads] of [[chrome, "Google Chrome", { bounds: 1 }], [safari, "Safari", { bounds: 1 }]]) {
     install({ browsers: [make([{ id: 1, active: 0, x: 10, y: 40, w: 700, h: 500, name: "t0", tabs: tabs(1) }])], cg: [{ owner, wid: 7, name: "t0", x: 10, y: 40, w: 700, h: 500 }] });
     const g = JSON.parse(world.run(`JSON.stringify(__perch.shotGeom({}))`));
     assert.deepEqual([g.windowNumber, g.geom], [7, { x: 10, y: 40, w: 700, h: 500 }], owner);
@@ -483,17 +460,6 @@ test("a timed-out wait costs the polls that fit in its timeout, no more", async 
   assert.equal(t, "error: timeout: wait timed out after 300ms");
   assert.equal(world.counts.NSAppleScript, 6, breakdown());
   assert.equal(appleEvents(), 2 * 6, breakdown());
-});
-
-// A raised background Arc tab is followed through url and loading reads alone:
-// one loading read per 50ms poll, a url read only once loading settles.
-test("navigate on a raised background Arc tab costs a fixed count of Apple Events for a load that commits", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(2, "a") }])], cg: [{ owner: "Finder", pid: 50 }, { owner: "Arc" }] });
-  world.state.commitMs = 200;
-  const { o } = await call("navigate", { url: "https://next.test/", raise: true, target: { tabId: "arc:a1" } });
-  assert.equal(o.ok, true);
-  assert.equal(o.waited, true);
-  assert.equal(appleEvents(), 16, breakdown());
 });
 
 // A plain click sends one script: the page prelude once, the new-tab probe, and

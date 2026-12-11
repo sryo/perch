@@ -10,7 +10,7 @@
 // and readback_hits, judged with fium compare bench/compare/fium-baseline.json <out.json>.
 // Opens one scratch tab (new_tab may focus the browser) and closes it at the end.
 // --activate selects that tab first (takes focus); without it, perch refuses
-// screenshots of the unselected tab, and Arc/Safari refuse its page JS too.
+// screenshots of the unselected tab, and Safari refuses its page JS too.
 // A room (--app room:<name>) runs in its own VM, where the Mac's 127.0.0.1 is not
 // the Mac, so its fixture is served on the VM bridge's address. A room never takes focus.
 

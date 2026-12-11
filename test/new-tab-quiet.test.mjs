@@ -76,13 +76,6 @@ test("new_tab gives Safari its url directly", async () => {
   assert.deepEqual(loads(), [["newTab", "https://n.test/x"]]);
 });
 
-test("new_tab gives Arc its url directly (its execute hangs on a background tab)", async () => {
-  install(browser("Arc", "arc"));
-  await call("new_tab", { app: "Arc", url: "https://n.test/x" });
-  assert.deepEqual(loads(), [["newTab", "https://n.test/x"]]);
-  assert.equal(world.counts["tab.execute"], undefined);
-});
-
 test("new_tab takes a dropped reply after the page started the load as started, and sets nothing", async () => {
   install(browser("Google Chrome", "chrome", { raiseOnUrl: true }), { hangIf: (js) => /location\.replace/.test(js) ? "ran" : false });
   const { o } = await call("new_tab", { app: "Google Chrome", url: "https://n.test/x" });

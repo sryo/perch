@@ -7,7 +7,6 @@ import { JXA_PRELUDE, DAEMONS, handleCall } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 
 const chrome = (windows) => ({ name: "Google Chrome", kind: "chrome", windows });
-const arc = (windows) => ({ name: "Arc", kind: "arc", windows });
 const safari = (windows) => ({ name: "Safari", kind: "safari", windows });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
@@ -33,11 +32,6 @@ const oneChrome = () => install({ browsers: [chrome([{ id: 1, active: 0, tabs: t
 
 // ---- coded errors ----
 
-test("tab_not_visible: Arc background tab", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(2, "a") }])], cg: [{ owner: "Arc" }] });
-  await fails("eval_js", { script: "return 1", target: { app: "Arc", tabIndex: 1 } }, /^error: tab_not_visible: /);
-});
-
 test("tab_not_visible: Safari page JS in a tab that isn't its window's current one, where Safari requires that", async () => {
   const world = install({ browsers: [safari([{ id: 3, active: 0, tabs: tabs(2, "s") }])], cg: [{ owner: "Safari" }] });
   world.state.safariCurrentOnly = true;
@@ -45,12 +39,10 @@ test("tab_not_visible: Safari page JS in a tab that isn't its window's current o
   assert.equal(world.counts["doJavaScript"], 1);
 });
 
-test("stale_tab: unknown tabId, and tabIndex out of range in Chrome and Arc", async () => {
+test("stale_tab: unknown tabId, and tabIndex out of range", async () => {
   oneChrome();
   await fails("eval_js", { script: "return 1", target: { tabId: "chrome:nope" } }, /^error: stale_tab: .*re-run list_tabs/);
   await fails("eval_js", { script: "return 1", target: { app: "Google Chrome", tabIndex: 9 } }, /^error: stale_tab: tabIndex 9 out of range; window has 2 tabs/);
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(2, "a") }])], cg: [{ owner: "Arc" }] });
-  await fails("eval_js", { script: "return 1", target: { app: "Arc", tabIndex: 9 } }, /^error: stale_tab: tabIndex 9 out of range/);
 });
 
 test("no_browser: unknown, ambiguous, no window, and new_tab with nothing running", async () => {

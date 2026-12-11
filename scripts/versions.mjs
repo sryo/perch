@@ -104,7 +104,6 @@ function workload(W, upload) {
   const S = { tabId: W.shown }, B = { tabId: W.bg };
   const calls = [
     ["list_tabs", "list_tabs", { urlContains: "127.0.0.1", limit: 5 }],
-    ["list_tabs arc", "list_tabs", { app: "arc", limit: 3 }],
   ];
   for (const [tag, target] of [["shown", S], ["bg", B]]) {
     calls.push(

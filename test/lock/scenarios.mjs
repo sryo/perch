@@ -10,20 +10,18 @@
 export const CHROME = "Google Chrome";
 const tabsOf = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 const chrome = (windows, extra = {}) => ({ name: CHROME, kind: "chrome", windows, ...extra });
-const arc = (windows, extra = {}) => ({ name: "Arc", kind: "arc", windows, ...extra });
 const safari = (windows, extra = {}) => ({ name: "Safari", kind: "safari", windows, ...extra });
-const KINDS = { chrome, arc, safari };
-const OWNER = { chrome: CHROME, arc: "Arc", safari: "Safari" };
+const KINDS = { chrome, safari };
+const OWNER = { chrome: CHROME, safari: "Safari" };
 
-// Two Chrome windows, an Arc window and a Safari window, all on screen.
+// Two Chrome windows and a Safari window, all on screen.
 function multi(h) {
   return h.install({
     browsers: [
       chrome([{ id: 1, active: 1, tabs: tabsOf(3, "c") }, { id: 2, active: 0, tabs: tabsOf(1, "d") }]),
-      arc([{ id: "W1", active: 0, tabs: tabsOf(2, "a") }]),
       safari([{ id: 5, active: 0, tabs: tabsOf(2, "s") }]),
     ],
-    cg: [{ owner: CHROME }, { owner: "Arc" }, { owner: "Safari" }],
+    cg: [{ owner: CHROME }, { owner: "Safari" }],
   });
 }
 
@@ -34,13 +32,13 @@ function onPage(h, html, { kind = "chrome", url = "https://a.test/p", setup, cg,
   Object.defineProperty(dom.document, "readyState", { value: "complete", configurable: true });
   if (setup) dom.eval(setup);
   const w = h.install({
-    browsers: [KINDS[kind]([{ id: kind === "arc" ? "W1" : 1, active: 0, tabs: [{ url, id: "x", title: "A", dom }], ...win }])],
+    browsers: [KINDS[kind]([{ id: 1, active: 0, tabs: [{ url, id: "x", title: "A", dom }], ...win }])],
     cg: cg || [{ owner: OWNER[kind] }],
   }, state);
   w.dom = dom;
   return w;
 }
-const T = { chrome: { tabId: "chrome:x" }, arc: { tabId: "arc:x" } };
+const T = { chrome: { tabId: "chrome:x" } };
 
 // ---- scenarios ----
 
@@ -49,7 +47,7 @@ const add = (name, fn) => { if (SCENARIOS[name]) throw new Error("duplicate scen
 
 // list_tabs
 add("list_tabs: all browsers", async (h) => { multi(h); await h.call("list_tabs"); });
-add("list_tabs: app filter", async (h) => { multi(h); await h.call("list_tabs", { app: "arc" }); });
+add("list_tabs: app filter", async (h) => { multi(h); await h.call("list_tabs", { app: "safari" }); });
 add("list_tabs: urlContains, titleContains, limit", async (h) => {
   multi(h);
   await h.call("list_tabs", { urlContains: "c1" });
@@ -64,9 +62,9 @@ add("list_tabs: one browser unreadable warns beside the others", async (h) => {
 });
 
 // new_tab
-for (const kind of ["chrome", "arc", "safari"]) {
+for (const kind of ["chrome", "safari"]) {
   add(`new_tab: ${kind}`, async (h) => {
-    h.install({ browsers: [KINDS[kind]([{ id: kind === "arc" ? "W1" : 1, active: 0, tabs: tabsOf(1) }])], cg: [{ owner: OWNER[kind] }] });
+    h.install({ browsers: [KINDS[kind]([{ id: 1, active: 0, tabs: tabsOf(1) }])], cg: [{ owner: OWNER[kind] }] });
     await h.call("new_tab", { url: "https://n.test/" });
   });
 }
@@ -76,7 +74,7 @@ add("new_tab: browser raised warns", async (h) => {
   h.install({ browsers: [chrome([{ id: 1, active: 0, tabs: tabsOf(2) }], { selectOnCreate: true, raiseOnCreate: true })], cg: [{ owner: "Terminal" }, { owner: CHROME }] });
   await h.call("new_tab", { url: "about:blank" });
 });
-for (const kind of ["chrome", "arc", "safari"]) {
+for (const kind of ["chrome", "safari"]) {
   add(`new_tab: ${kind} puts back the shown tab`, async (h) => {
     h.install({ browsers: [KINDS[kind]([{ id: 1, active: 1, tabs: tabsOf(3) }], { selectOnCreate: true })], cg: [{ owner: "Terminal" }, { owner: OWNER[kind] }] });
     await h.call("new_tab", { url: "about:blank" });
@@ -88,10 +86,9 @@ add("activate_tab: chrome handle", async (h) => {
   multi(h);
   await h.call("activate_tab", { target: { tabId: "chrome:c2" } });
 });
-add("activate_tab: arc and safari handles", async (h) => {
+add("activate_tab: safari handle", async (h) => {
   multi(h);
   const tabs = (await h.call("list_tabs")).tabs;
-  await h.call("activate_tab", { target: { tabId: "arc:a1" } });
   await h.call("activate_tab", { target: { tabId: tabs.find((t) => t.app === "Safari" && t.url === "https://s1.test/").tabId } });
 });
 add("close_tab: closes, then stale", async (h) => {
@@ -117,9 +114,9 @@ add("safari: a tab found off its handle's index answers moved", async (h) => {
 add("close_tab: bad_args without tabId", async (h) => { multi(h); await h.call("close_tab", {}); });
 
 // navigate
-for (const kind of ["chrome", "arc", "safari"]) {
+for (const kind of ["chrome", "safari"]) {
   add(`navigate: ${kind} ok`, async (h) => {
-    h.install({ browsers: [KINDS[kind]([{ id: kind === "arc" ? "W1" : 1, active: 0, tabs: tabsOf(1) }])], cg: [{ owner: OWNER[kind] }] });
+    h.install({ browsers: [KINDS[kind]([{ id: 1, active: 0, tabs: tabsOf(1) }])], cg: [{ owner: OWNER[kind] }] });
     await h.call("navigate", { url: "https://b.test/next" });
     await h.call("navigate", { url: "https://b.test/next#part" });
   });
@@ -150,7 +147,6 @@ add("navigate: from a chrome internal page sets the url", async (h) => {
   await h.call("navigate", { url: "https://b.test/" });
   await h.call("navigate", { url: "https://b.test/", raise: true });
 });
-add("navigate: arc background tab is tab_not_visible", async (h) => { multi(h); await h.call("navigate", { url: "https://b.test/", target: { tabId: "arc:a1" } }); });
 add("navigate: file url allowed", async (h) => { multi(h); await h.call("navigate", { url: "file:///tmp/proto/a.html", target: { tabId: "chrome:c1" } }); });
 
 // eval_js
@@ -160,7 +156,7 @@ add("eval_js: sync value, default target", async (h) => {
   await h.call("eval_js", { script: "return {a: [1, 'x', null]}" });
   await h.call("eval_js", { script: "return undefined" });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`eval_js: ${kind}`, async (h) => { onPage(h, "<p>x</p>", { kind }); await h.call("eval_js", { script: "return location.href" }); });
 }
 add("eval_js: thrown error", async (h) => { onPage(h, "<p>x</p>"); await h.call("eval_js", { script: "throw new TypeError('boom')" }); });
@@ -226,7 +222,7 @@ add("wait: user, still signing in, and bad args", async (h) => {
   await h.call("wait", { user: "Sign in", timeout: 300, target: T.chrome });
   await h.call("wait", { user: "", timeout: 300, target: T.chrome });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`wait: ${kind} selector`, async (h) => { onPage(h, `<p id=a>x</p>`, { kind }); await h.call("wait", { selector: "#a" }); });
 }
 
@@ -245,7 +241,7 @@ add("get_text: by ref", async (h) => {
   const ref = (await h.call("accessibility_snapshot")).split("\n")[1].split(" ")[0];
   await h.call("get_text", { ref });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`get_text: ${kind}`, async (h) => { onPage(h, `<p>hello</p>`, { kind }); await h.call("get_text"); });
 }
 
@@ -303,7 +299,7 @@ add("accessibility_snapshot: diff after a fill and a removed row", async (h) => 
   await h.call("accessibility_snapshot", { diff: true });
   await h.call("accessibility_snapshot", { diff: true, frames: true });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`accessibility_snapshot: ${kind}`, async (h) => { onPage(h, FORM, { kind }); await h.call("accessibility_snapshot", { max: 3 }); });
 }
 add("accessibility_snapshot: same-origin and cross-origin iframes", async (h) => {
@@ -371,7 +367,7 @@ add("click: disabled refused", async (h) => {
   await h.call("click", { label_pattern: "inner" });
   await h.call("click", { label_pattern: "soft" });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`click: ${kind}`, async (h) => { onPage(h, `<button id=a>Go</button>`, { kind }); await h.call("click", { selector: "#a" }); });
 }
 add("click: readback changed, unchanged, invalid", async (h) => {
@@ -496,7 +492,7 @@ add("press: trusted when the page lacks the keyboard", async (h) => {
   w.state.focus = null;
   await h.call("press", { key: "Enter", selector: "#i", trusted: true });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`press: ${kind}`, async (h) => { onPage(h, `<input id=i aria-label="City">`, { kind }); await h.call("press", { key: "ArrowDown", selector: "#i" }); });
 }
 
@@ -588,7 +584,7 @@ add("fill: trusted background and raised", async (h) => {
   await h.call("fill", { selector: "#e", text: "c@d.test", trusted: true, raise: true });
   await h.call("fill", { fields: [{ selector: "#e", text: "e@f.test", trusted: true }] });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`fill: ${kind}`, async (h) => { onPage(h, `<label>Name <input name=n></label>`, { kind }); await h.call("fill", { label_pattern: "name", text: "Ada" }); });
 }
 
@@ -620,7 +616,7 @@ add("select: trusted", async (h) => {
   desk(h, `<label>Size <select id=s><option>S</option><option>M</option></select></label>`);
   await h.call("select", { selector: "#s", text: "M", trusted: true });
 });
-for (const kind of ["arc", "safari"]) {
+for (const kind of ["safari"]) {
   add(`select: ${kind}`, async (h) => { onPage(h, `<select id=c aria-label="C"><option>A</option><option>B</option></select>`, { kind }); await h.call("select", { selector: "#c", text: "B" }); });
 }
 
@@ -714,11 +710,9 @@ add("errors: stale_tab across tools", async (h) => {
   await h.call("eval_js", { script: "return 1", target: { tabId: "safari:5.9.abc" } });
   await h.call("eval_js", { script: "return 1", target: { tabId: "nope" } });
 });
-add("errors: tab_not_visible on an Arc background tab", async (h) => { multi(h); await h.call("eval_js", { script: "return 1", target: { tabId: "arc:a1" } }); });
 add("errors: tab_not_scriptable on a browser page", async (h) => {
-  h.install({ browsers: [chrome([{ id: 1, active: 0, tabs: [{ url: "chrome://newtab/", id: "n" }] }]), arc([{ id: "W1", active: 0, tabs: [{ url: "arc://newtab/", id: "m" }] }])], cg: [{ owner: CHROME }, { owner: "Arc" }] });
+  h.install({ browsers: [chrome([{ id: 1, active: 0, tabs: [{ url: "chrome://newtab/", id: "n" }] }])], cg: [{ owner: CHROME }] });
   await h.call("eval_js", { script: "return 1" });
-  await h.call("get_text", { target: { tabId: "arc:m" } });
 });
 add("errors: no_browser", async (h) => {
   h.install({ browsers: [], cg: [] });

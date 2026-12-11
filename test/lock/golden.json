@@ -8,25 +8,17 @@
    "content": [
     {
      "type": "text",
-     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a0\",\"url\":\"https://a0.test/\",\"title\":\"a0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a1\",\"url\":\"https://a1.test/\",\"title\":\"a1\"},{\"app\":\"Safari\",\"tabId\":\"safari:5.0.1nidjgy\",\"url\":\"https://s0.test/\",\"title\":\"s0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.1.17riyr1\",\"url\":\"https://s1.test/\",\"title\":\"s1\"}],\"total\":8}"
+     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.0.1nidjgy\",\"url\":\"https://s0.test/\",\"title\":\"s0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.1.17riyr1\",\"url\":\"https://s1.test/\",\"title\":\"s1\"}],\"total\":6}"
     }
    ],
    "isError": false,
-   "events": 14,
+   "events": 8,
    "ae": {
     "Google Chrome": [
      "tabs.url()",
      "tabs.title()",
      "tabs.id()",
      "windows.activeTabIndex()(Google Chrome)"
-    ],
-    "Arc": [
-     "tabs.id()",
-     "tabs.url()",
-     "tabs.title()",
-     "tabs.location()",
-     "space.tabs.id()",
-     "windows.activeTab.id()(Arc)"
     ],
     "Safari": [
      "tabs.url()",
@@ -44,25 +36,23 @@
    "call": [
     "list_tabs",
     {
-     "app": "arc"
+     "app": "safari"
     }
    ],
    "content": [
     {
      "type": "text",
-     "text": "{\"tabs\":[{\"app\":\"Arc\",\"tabId\":\"arc:a0\",\"url\":\"https://a0.test/\",\"title\":\"a0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a1\",\"url\":\"https://a1.test/\",\"title\":\"a1\"}],\"total\":2}"
+     "text": "{\"tabs\":[{\"app\":\"Safari\",\"tabId\":\"safari:5.0.1nidjgy\",\"url\":\"https://s0.test/\",\"title\":\"s0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.1.17riyr1\",\"url\":\"https://s1.test/\",\"title\":\"s1\"}],\"total\":2}"
     }
    ],
    "isError": false,
-   "events": 6,
+   "events": 4,
    "ae": {
-    "Arc": [
-     "tabs.id()",
+    "Safari": [
      "tabs.url()",
      "tabs.title()",
-     "tabs.location()",
-     "space.tabs.id()",
-     "windows.activeTab.id()(Arc)"
+     "windows.id()(Safari)",
+     "windows.currentTab.index()(Safari)"
     ]
    },
    "pageScripts": 0,
@@ -84,16 +74,13 @@
     }
    ],
    "isError": false,
-   "events": 6,
+   "events": 5,
    "ae": {
     "Google Chrome": [
      "tabs.url()",
      "tabs.title()",
      "tabs.id()",
      "windows.activeTabIndex()(Google Chrome)"
-    ],
-    "Arc": [
-     "tabs.url()"
     ],
     "Safari": [
      "tabs.url()"
@@ -116,12 +103,9 @@
     }
    ],
    "isError": false,
-   "events": 6,
+   "events": 5,
    "ae": {
     "Google Chrome": [
-     "tabs.title()"
-    ],
-    "Arc": [
      "tabs.title()"
     ],
     "Safari": [
@@ -144,20 +128,17 @@
    "content": [
     {
      "type": "text",
-     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true}],\"total\":8}"
+     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true}],\"total\":6}"
     }
    ],
    "isError": false,
-   "events": 6,
+   "events": 5,
    "ae": {
     "Google Chrome": [
      "tabs.url()",
      "tabs.title()",
      "tabs.id()",
      "windows.activeTabIndex()(Google Chrome)"
-    ],
-    "Arc": [
-     "tabs.id()"
     ],
     "Safari": [
      "tabs.url()"
@@ -195,25 +176,17 @@
    "content": [
     {
      "type": "text",
-     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a0\",\"url\":\"https://a0.test/\",\"title\":\"a0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a1\",\"url\":\"https://a1.test/\",\"title\":\"a1\"}],\"total\":6,\"warning\":\"Safari not listed: timeout: the browser didn't answer an Apple Event in time; the call may have run, so check the page before retrying (AppleScript -1712)\"}"
+     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true}],\"total\":4,\"warning\":\"Safari not listed: timeout: the browser didn't answer an Apple Event in time; the call may have run, so check the page before retrying (AppleScript -1712)\"}"
     }
    ],
    "isError": false,
-   "events": 10,
+   "events": 4,
    "ae": {
     "Google Chrome": [
      "tabs.url()",
      "tabs.title()",
      "tabs.id()",
      "windows.activeTabIndex()(Google Chrome)"
-    ],
-    "Arc": [
-     "tabs.id()",
-     "tabs.url()",
-     "tabs.title()",
-     "tabs.location()",
-     "space.tabs.id()",
-     "windows.activeTab.id()(Arc)"
     ]
    },
    "pageScripts": 0,
@@ -248,35 +221,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 40
-  }
- ],
- "new_tab: arc": [
-  {
-   "call": [
-    "new_tab",
-    {
-     "url": "https://n.test/"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"app\":\"Arc\",\"tabId\":\"arc:new1\",\"shown\":false,\"note\":\"page tools get tab_not_visible until it is shown: activate_tab (takes focus) when the user is away, or navigate a tab its window shows\"}"
-    }
-   ],
-   "isError": false,
-   "events": 5,
-   "ae": {
-    "Arc": [
-     "windows.minimized()(Arc)",
-     "tab.id",
-     "tabs.id()",
-     "tabs.id()",
-     "tab.id"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
   }
  ],
  "new_tab: safari": [
@@ -443,38 +387,6 @@
    "pageBytes": 0
   }
  ],
- "new_tab: arc puts back the shown tab": [
-  {
-   "call": [
-    "new_tab",
-    {
-     "url": "about:blank"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"app\":\"Arc\",\"tabId\":\"arc:new3\",\"shown\":false,\"note\":\"page tools get tab_not_visible until it is shown: activate_tab (takes focus) when the user is away, or navigate a tab its window shows\"}"
-    }
-   ],
-   "isError": false,
-   "events": 8,
-   "ae": {
-    "Arc": [
-     "windows.minimized()(Arc)",
-     "tab.id",
-     "tabs.id()",
-     "tabs.id()",
-     "tab.url=",
-     "tab.url",
-     "tab.id",
-     "tab.select"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
-  }
- ],
  "new_tab: safari puts back the shown tab": [
   {
    "call": [
@@ -539,7 +451,7 @@
    "pageBytes": 0
   }
  ],
- "activate_tab: arc and safari handles": [
+ "activate_tab: safari handle": [
   {
    "call": [
     "list_tabs",
@@ -548,11 +460,11 @@
    "content": [
     {
      "type": "text",
-     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a0\",\"url\":\"https://a0.test/\",\"title\":\"a0\",\"active\":true},{\"app\":\"Arc\",\"tabId\":\"arc:a1\",\"url\":\"https://a1.test/\",\"title\":\"a1\"},{\"app\":\"Safari\",\"tabId\":\"safari:5.0.1nidjgy\",\"url\":\"https://s0.test/\",\"title\":\"s0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.1.17riyr1\",\"url\":\"https://s1.test/\",\"title\":\"s1\"}],\"total\":8}"
+     "text": "{\"tabs\":[{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c0\",\"url\":\"https://c0.test/\",\"title\":\"c0\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c1\",\"url\":\"https://c1.test/\",\"title\":\"c1\",\"active\":true},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:c2\",\"url\":\"https://c2.test/\",\"title\":\"c2\"},{\"app\":\"Google Chrome\",\"tabId\":\"chrome:d0\",\"url\":\"https://d0.test/\",\"title\":\"d0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.0.1nidjgy\",\"url\":\"https://s0.test/\",\"title\":\"s0\",\"active\":true},{\"app\":\"Safari\",\"tabId\":\"safari:5.1.17riyr1\",\"url\":\"https://s1.test/\",\"title\":\"s1\"}],\"total\":6}"
     }
    ],
    "isError": false,
-   "events": 14,
+   "events": 8,
    "ae": {
     "Google Chrome": [
      "tabs.url()",
@@ -560,51 +472,11 @@
      "tabs.id()",
      "windows.activeTabIndex()(Google Chrome)"
     ],
-    "Arc": [
-     "tabs.id()",
-     "tabs.url()",
-     "tabs.title()",
-     "tabs.location()",
-     "space.tabs.id()",
-     "windows.activeTab.id()(Arc)"
-    ],
     "Safari": [
      "tabs.url()",
      "tabs.title()",
      "windows.id()(Safari)",
      "windows.currentTab.index()(Safari)"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
-  },
-  {
-   "call": [
-    "activate_tab",
-    {
-     "target": {
-      "tabId": "arc:a1"
-     }
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true}"
-    }
-   ],
-   "isError": false,
-   "events": 8,
-   "ae": {
-    "Arc": [
-     "windows.length(Arc)",
-     "tabs.id()",
-     "tab.id",
-     "win.id()",
-     "win.index=",
-     "tab.id",
-     "tab.select",
-     "activate(Arc)"
     ]
    },
    "pageScripts": 0,
@@ -956,62 +828,6 @@
     "Google Chrome": [
      "tab.id",
      "tab.properties",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 550
-  }
- ],
- "navigate: arc ok": [
-  {
-   "call": [
-    "navigate",
-    {
-     "url": "https://b.test/next"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"url\":\"https://b.test/next\",\"waited\":true,\"tabId\":\"arc:t0\"}"
-    }
-   ],
-   "isError": false,
-   "events": 6,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.loading",
-     "tab.url",
-     "tab.execute",
-     "tab.loading",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 2,
-   "pageBytes": 816
-  },
-  {
-   "call": [
-    "navigate",
-    {
-     "url": "https://b.test/next#part"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"url\":\"https://b.test/next#part\",\"waited\":true,\"tabId\":\"arc:t0\"}"
-    }
-   ],
-   "isError": false,
-   "events": 4,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.loading",
-     "tab.url",
      "tab.execute"
     ]
    },
@@ -1434,37 +1250,6 @@
    "pageBytes": 808
   }
  ],
- "navigate: arc background tab is tab_not_visible": [
-  {
-   "call": [
-    "navigate",
-    {
-     "url": "https://b.test/",
-     "target": {
-      "tabId": "arc:a1"
-     }
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "error: tab_not_visible: navigate can't run page JS in a tab its window doesn't show; loading it from outside the page would bring the browser to the front: pass raise:true to allow that, or activate_tab first; or new_tab {url, loft:true}"
-    }
-   ],
-   "isError": true,
-   "events": 4,
-   "ae": {
-    "Arc": [
-     "windows.length(Arc)",
-     "tabs.id()",
-     "tab.id",
-     "tab.id"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
-  }
- ],
  "navigate: file url allowed": [
   {
    "call": [
@@ -1570,33 +1355,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 1192
-  }
- ],
- "eval_js: arc": [
-  {
-   "call": [
-    "eval_js",
-    {
-     "script": "return location.href"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "https://a.test/p"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 1196
   }
  ],
  "eval_js: safari": [
@@ -2379,33 +2137,6 @@
    "pageBytes": 0
   }
  ],
- "wait: arc selector": [
-  {
-   "call": [
-    "wait",
-    {
-     "selector": "#a"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"waited\":0}"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 845
-  }
- ],
  "wait: safari selector": [
   {
    "call": [
@@ -2615,31 +2346,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 2339
-  }
- ],
- "get_text: arc": [
-  {
-   "call": [
-    "get_text",
-    {}
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "hello"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 2312
   }
  ],
  "get_text: safari": [
@@ -3365,33 +3071,6 @@
    "pageBytes": 0
   }
  ],
- "accessibility_snapshot: arc": [
-  {
-   "call": [
-    "accessibility_snapshot",
-    {
-     "max": 3
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "# {\"url\":\"https://a.test/p\",\"count\":3,\"omitted\":5,\"dialogs\":[\"Cookies\"],\"form\":{\"fields\":2,\"requiredEmpty\":3}}\n1 textbox \"Email\" name=\"email\" type=\"email\" required\n2 dialog \"Cookies\"\n3 button \"Accept\""
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 36252
-  }
- ],
  "accessibility_snapshot: safari": [
   {
    "call": [
@@ -3971,33 +3650,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 14691
-  }
- ],
- "click: arc": [
-  {
-   "call": [
-    "click",
-    {
-     "selector": "#a"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"el\":\"button \\\"Go\\\"\"}"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 14689
   }
  ],
  "click: safari": [
@@ -4750,34 +4402,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 437
-  }
- ],
- "press: arc": [
-  {
-   "call": [
-    "press",
-    {
-     "key": "ArrowDown",
-     "selector": "#i"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"el\":\"textbox \\\"City\\\"\"}"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 10819
   }
  ],
  "press: safari": [
@@ -5767,34 +5391,6 @@
    "pageBytes": 75732
   }
  ],
- "fill: arc": [
-  {
-   "call": [
-    "fill",
-    {
-     "label_pattern": "name",
-     "text": "Ada"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"el\":\"textbox \\\"Name\\\"\",\"len\":3}"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 29801
-  }
- ],
  "fill: safari": [
   {
    "call": [
@@ -6157,34 +5753,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 38466
-  }
- ],
- "select: arc": [
-  {
-   "call": [
-    "select",
-    {
-     "selector": "#c",
-     "text": "B"
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "{\"ok\":true,\"selected\":\"B\",\"el\":\"combobox \\\"C\\\"\"}"
-    }
-   ],
-   "isError": false,
-   "events": 3,
-   "ae": {
-    "Arc": [
-     "tab.id",
-     "tab.url",
-     "tab.execute"
-    ]
-   },
-   "pageScripts": 1,
-   "pageBytes": 38451
   }
  ],
  "select: safari": [
@@ -7202,47 +6770,12 @@
     }
    ],
    "isError": true,
-   "events": 5,
+   "events": 3,
    "ae": {
     "Google Chrome": [
      "windows.length(Google Chrome)",
      "tabs.id()",
      "tabs.id()"
-    ],
-    "Arc": [
-     "windows.length(Arc)",
-     "tabs.id()"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
-  }
- ],
- "errors: tab_not_visible on an Arc background tab": [
-  {
-   "call": [
-    "eval_js",
-    {
-     "script": "return 1",
-     "target": {
-      "tabId": "arc:a1"
-     }
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "error: tab_not_visible: eval_js needs the tab its window shows; retry later, new_tab {url, loft:true}, new_tab {from, app:\"room:<name>\"}, or activate_tab (takes focus)"
-    }
-   ],
-   "isError": true,
-   "events": 4,
-   "ae": {
-    "Arc": [
-     "windows.length(Arc)",
-     "tabs.id()",
-     "tab.id",
-     "tab.id"
     ]
    },
    "pageScripts": 0,
@@ -7272,34 +6805,6 @@
    },
    "pageScripts": 1,
    "pageBytes": 1184
-  },
-  {
-   "call": [
-    "get_text",
-    {
-     "target": {
-      "tabId": "arc:m"
-     }
-    }
-   ],
-   "content": [
-    {
-     "type": "text",
-     "text": "error: tab_not_scriptable: get_text can't run on the browser's own pages (new tab, settings); navigate the tab to a web page first (with raise:true, unless its window is in front)"
-    }
-   ],
-   "isError": true,
-   "events": 4,
-   "ae": {
-    "Arc": [
-     "windows.length(Arc)",
-     "tabs.id()",
-     "tab.id",
-     "tab.url"
-    ]
-   },
-   "pageScripts": 0,
-   "pageBytes": 0
   }
  ],
  "errors: no_browser": [
@@ -7351,7 +6856,7 @@
    "content": [
     {
      "type": "text",
-     "text": "error: no_browser: unknown browser 'nonesuch'; one of: Google Chrome, Google Chrome Beta, Google Chrome Canary, Brave Browser, Microsoft Edge, Vivaldi, Helium, Arc, Safari"
+     "text": "error: no_browser: unknown browser 'nonesuch'; one of: Google Chrome, Google Chrome Beta, Google Chrome Canary, Brave Browser, Microsoft Edge, Vivaldi, Helium, Safari"
     }
    ],
    "isError": true,

@@ -107,7 +107,7 @@ function onPage(browser, html, setup, { tabUrl = "https://a.test/", active = 0, 
   world.reset();
   return { dom, world };
 }
-const CHROME = { name: "Google Chrome", kind: "chrome" }, SAFARI = { name: "Safari", kind: "safari" }, ARC = { name: "Arc", kind: "arc" };
+const CHROME = { name: "Google Chrome", kind: "chrome" }, SAFARI = { name: "Safari", kind: "safari" };
 const call = async (name, args) => {
   const r = await handleCall(name, args);
   assert.equal(r.isError, undefined, r.content[0].text);
@@ -224,14 +224,6 @@ test("Safari: the opened tab's handle is the one list_tabs gives, and resolves t
   assert.deepEqual(world.tabsOf(SAFARI.name, 0).map((t) => t.spec.id), ["z0", "x"]);
 });
 
-test("Arc: a tab opened from the shown tab is reported by its id", async () => {
-  const { dom, world } = onPage(ARC, LINK);
-  opensTab(world, dom, ARC);
-  const o = await call("click", { selector: "#a" });
-  assert.match(o.opened.tabId, /^arc:pop1$/);
-  assert.deepEqual(focusEvents(world), []);
-});
-
 // A tab something else opens during the wait (the user, another agent, a site
 // popup) is not the click's: it is never named in `opened`.
 const opensAt = (world, dom, b, urls, win = 0) => {
@@ -267,7 +259,7 @@ test("of two new tabs, the one at href is reported, not the first", async () => 
 });
 
 test("a new tab still reading about:blank counts as the click's, reported at href", async () => {
-  for (const b of [CHROME, ARC]) {
+  for (const b of [CHROME]) {
     const { dom, world } = onPage(b, LINK);
     opensAt(world, dom, b, ["about:blank"]);
     const o = await call("click", { selector: "#a" });

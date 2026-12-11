@@ -91,7 +91,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
   }
   function makeTab(spec, b, w) {
     // The page lives on the spec, so one spec listed in several windows is one tab
-    // shown in each, as Arc does for windows on the same space.
+    // shown in each.
     const mk = (u) => makePage(u, (x, via) => go(x, via));
     if (!spec._page) spec._page = mk(spec.url || "about:blank");
     const tab = {
@@ -126,18 +126,11 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       get: () => () => {
         bump("tab.url", b.name);
         if (!present()) throw gone();
-        // state.arcSlowUrl = {throws, reads}: a new Arc tab's url() first throws, then
-        // keeps showing arc://newtab until `reads` more reads, then the set URL commits.
-        if (tab.slow) {
-          if (tab.slow.throws > 0) { tab.slow.throws--; throw new Error("Can't get object."); }
-          if (tab.slow.target != null && --tab.slow.reads <= 0) { tab.page = mk(tab.slow.target); tab.slow = null; }
-        }
         return tab.shownUrl();
       },
       set: (u) => {
         bump("tab.url=", b.name);
         if (!present()) throw gone();
-        if (tab.slow) { tab.slow.target = u; return; }
         // b.raiseOnUrl: a url set through AppleScript brings the browser's windows to the front.
         if (b.raiseOnUrl) raiseApp(b.name);
         go(u, "url");
@@ -169,8 +162,6 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       // state.onExecute(tabSpec) runs as each page script is sent: a world change
       // (another window raised) that lands while page JS goes unanswered.
       if (state.onExecute) state.onExecute(spec, javascript);
-      if (b.kind === "arc" && !tab._active) throw new Error("HANG: Arc background execute");
-      if (b.kind === "arc" && /^arc:/.test(tab.page.url)) throw new Error("HANG: Arc internal page execute");
       // Chromium runs no page JS on its own pages (chrome://newtab, settings).
       if (b.kind === "chrome" && /^(chrome|edge|brave):/.test(tab.page.url)) { state.internalExecs = (state.internalExecs || 0) + 1; throw new Error("Chromium internal page execute"); }
       const limit = ae.timeoutMs ?? 120000, sentAt = clock.t;
@@ -227,7 +218,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       // with an error that says nothing about whether it ran.
       if (state.failAfterRun) { state.failAfterRun = false; throw new Error("Some other AppleScript error."); }
       afterExecute(spec);
-      return b.kind === "arc" ? JSON.stringify(r) : r;
+      return r;
     };
     tab.select = () => { bump("tab.select", b.name); w.spec.active = w.tabs.indexOf(tab); };
     // Closing removes the tab; a window keeps showing the same tab, or its neighbour.
@@ -256,12 +247,10 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
         if (k === "byId") return (id) => { bump("tabs.byId", b.name); return w.tabs.find((t) => String(t.spec.id) === String(id)) || missing; };
         if (k === "index") return () => w.tabs.map((_, i) => i + 1);
         if (k === "push") return (t) => {
-          // Arc's `make new tab` rejects about: and data: URLs (they can be set afterwards).
-          if (b.kind === "arc" && /^(about|data):/.test(t.url)) throw new Error("Please provide a valid URL property for the make new tab command.");
           // b.dropOnCreate: the browser accepts `make new tab` and silently makes nothing.
           if (b.dropOnCreate) return;
           const tab = makeTab({ url: t.url, id: "new" + w.tabs.length }, b, w);
-          if (b.kind === "arc" && state.arcSlowUrl && /^arc:/.test(t.url)) tab.slow = { ...state.arcSlowUrl, target: null }; w.tabs.push(tab); log.push(["newTab", b.name, t.url]);
+          w.tabs.push(tab); log.push(["newTab", b.name, t.url]);
           // Live (Canary): a tab made in a minimized window restores the window, and a
           // tab made through AppleScript anywhere brings a Chromium browser forward.
           if (w.spec.minimized) { w.spec.minimized = false; log.push(["deminiaturize", b.name, w.spec.id]); }
@@ -279,12 +268,6 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
     Object.defineProperty(win, "tabs", { get: () => { bump("win.tabs", b.name); return coll; } });
     Object.defineProperty(win, "id", { get: () => () => { bump("win.id()", b.name); if (spec.idFails) throw new Error("Can't get object."); return spec.id; } });
     win.name = () => { bump("win.name()", b.name); return spec.name ?? (w.tabs[spec.active]?.spec.title || ""); };
-    // Arc: the sidebar order of the active space (spec.sidebar ids), Favorites excluded.
-    Object.defineProperty(win, "activeSpace", { get: () => {
-      if (b.kind !== "arc") throw new Error("Can't get object.");
-      const side = spec.sidebar || w.tabs.filter((t) => t.spec.location !== "topApp").map((t) => t.spec.id);
-      return { tabs: { id: () => { bump("space.tabs.id()", b.name); return side.slice(); } } };
-    } });
     // Raising a window reorders the app's window list, like the real `index = 1`.
     Object.defineProperty(win, "index", { set: (v) => {
       bump("win.index=", b.name);
@@ -292,16 +275,15 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       if (v === 1) { const all = winsByApp[b.name]; all.splice(all.indexOf(w), 1); all.unshift(w); }
     } });
     // Chrome Canary and Safari answer `bounds`; live, Canary fails `position`
-    // ("Can't convert types") and Arc has neither. Each read, failed or not, costs
+    // ("Can't convert types"). Each read, failed or not, costs
     // an Apple Event; `geom` counts them apart so other budgets stay as they are.
     win.position = () => { geom.position = (geom.position || 0) + 1; ae(b.name, "win.position()"); throw new Error("Can't convert types."); };
     win.size = () => { geom.size = (geom.size || 0) + 1; ae(b.name, "win.size()"); throw new Error("Can't convert types."); };
     // Setting bounds moves the window (b.boundsStuck: the browser ignores it); logged as ["bounds", app, id, rect].
     Object.defineProperty(win, "bounds", {
-      get: () => () => { geom.bounds = (geom.bounds || 0) + 1; ae(b.name, "win.bounds()"); if (b.kind === "arc") throw new Error("no bounds"); return { x: spec.x ?? 0, y: spec.y ?? 0, width: spec.w ?? 800, height: spec.h ?? 600 }; },
+      get: () => () => { geom.bounds = (geom.bounds || 0) + 1; ae(b.name, "win.bounds()"); return { x: spec.x ?? 0, y: spec.y ?? 0, width: spec.w ?? 800, height: spec.h ?? 600 }; },
       set: (v) => {
         bump("win.bounds=", b.name);
-        if (b.kind === "arc") throw new Error("no bounds");
         log.push(["bounds", b.name, spec.id, { ...v }]);
         if (!b.boundsStuck) Object.assign(spec, { x: v.x, y: v.y, w: v.width, h: v.height });
       },
@@ -315,7 +297,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       get: () => {
         bump("win.activeTab", b.name);
         if (b.kind === "safari") throw new Error("no activeTab");
-        // A fresh Arc window shows no tab; its activeTab can't be read.
+        // A window showing no tab: its activeTab can't be read.
         if (spec.active == null || !w.tabs[spec.active]) return { id: () => { throw new Error("Can't get object."); } };
         return w.tabs[spec.active];
       },
@@ -425,9 +407,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
           id: () => { bump("tabs.id()", b.name); return wins.map((w) => w.tabs.map((t) => t.spec.id)); },
           location: () => { bump("tabs.location()", b.name); return wins.map((w) => w.tabs.map((t) => t.spec.location || "unpinned")); },
         };
-        // Arc: a window showing no tab reads as null here, though its own activeTab.id() throws.
-        if (k === "activeTab") return { id: () => { bump(`windows.activeTab.id()(${b.name})`, b.name); if (b.kind !== "arc" || state.arcBulkFails) throw new Error("Can't convert types"); return wins.map((w) => (w.tabs[w.spec.active] ? w.tabs[w.spec.active].spec.id : null)); } };
-        if (k === "activeSpace") return { tabs: { id: () => { bump("space.tabs.id()", b.name); if (b.kind !== "arc") throw new Error("Can't get object."); return wins.map((w) => w.spec.sidebar || w.tabs.filter((t) => t.spec.location !== "topApp").map((t) => t.spec.id)); } } };
+        if (k === "activeTab") return { id: () => { bump(`windows.activeTab.id()(${b.name})`, b.name); throw new Error("Can't convert types"); } };
         if (k === "activeTabIndex") return () => { bump(`windows.activeTabIndex()(${b.name})`, b.name); if (b.kind !== "chrome") throw new Error("Can't convert types"); return wins.map((w) => w.spec.active + 1); };
         if (k === "currentTab") return { index: () => { bump(`windows.currentTab.index()(${b.name})`, b.name); if (b.kind !== "safari") throw new Error("Can't convert types"); return wins.map((w) => w.spec.active + 1); } };
         return undefined;
@@ -640,7 +620,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
     if (el.box) return pick({ AXRole: "AXGroup", AXChildren: axList([{ role: "AXButton", pn: p, btn: "cancel" }, { role: "AXButton", pn: p, btn: "open" }]) });
     if (el.path) return pick({ AXRole: "AXTextField", AXIdentifier: "PathTextField", AXValue: p.field || "" });
     if (el.goto) return pick({ AXRole: "AXSheet", AXChildren: axList([{ role: "AXTextField", pn: p, path: true, goto: true }]) });
-    // `idsOnly`: as Arc's sheet shows it live, no AXDefaultButton/AXCancelButton;
+    // `idsOnly`: as some browsers' sheets show it live, no AXDefaultButton/AXCancelButton;
     // its buttons, a level down, carry the identifiers OKButton and CancelButton.
     const buttons = p.idsOnly ? [{ role: "AXGroup", pn: p, box: true }] : [{ role: "AXButton", pn: p, btn: "cancel" }, { role: "AXButton", pn: p, btn: "open" }];
     // `anon`: no AXIdentifier; its sidebar (an AXOutline, a level down) shows what it is.
@@ -650,7 +630,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       AXChildren: axList((p.goto ? [{ role: "AXSheet", pn: p, goto: true }] : []).concat(p.anon ? [{ role: "AXGroup", pn: p, side: "AXGroup" }] : [], buttons)) });
   }
 
-  // A browser's own sheet on its window, as Arc draws a leave-page prompt:
+  // A browser's own sheet on its window, as a leave-page prompt is drawn:
   // `state.sheets = [{ pid, parent, texts, buttons, frame?, controls?, noDefault?, blocks?, sticky? }]`
   // is an AXSheet child of the AX window of CG window `parent`, holding an icon,
   // the texts as static texts, `controls` and the buttons, in AX order as NSAlert

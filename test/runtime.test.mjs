@@ -6,7 +6,6 @@ import { makeWorld } from "./fakes/jxa-world.mjs";
 import { page } from "./helpers/page.mjs";
 
 const chrome = (windows, extra = {}) => ({ name: "Google Chrome", kind: "chrome", windows, ...extra });
-const arc = (windows, extra = {}) => ({ name: "Arc", kind: "arc", windows, ...extra });
 const safari = (windows, extra = {}) => ({ name: "Safari", kind: "safari", windows, ...extra });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
@@ -39,11 +38,11 @@ test("prelude compiles in real JXA", { skip: process.platform !== "darwin" || pr
 
 test("default target prefers the browser highest in on-screen z-order", async () => {
   install({
-    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(2, "c") }]), arc([{ id: "A", active: 1, tabs: tabs(3, "a") }])],
-    cg: [{ owner: "Terminal" }, { owner: "Arc", pid: 7 }, { owner: "Google Chrome", pid: 8 }],
+    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(2, "c") }]), { name: "Google Chrome Canary", kind: "chrome", windows: [{ id: 2, active: 1, tabs: tabs(3, "a") }] }],
+    cg: [{ owner: "Terminal" }, { owner: "Google Chrome Canary", pid: 7 }, { owner: "Google Chrome", pid: 8 }],
   });
   await call("eval_js", { script: "window.picked = 1; return 1" });
-  assert.equal(world.page("Arc", 0, 1).picked, 1);
+  assert.equal(world.page("Google Chrome Canary", 0, 1).picked, 1);
   assert.equal(world.counts["tab.execute"], 1);
   assert.equal(world.counts["windows[0](Google Chrome)"], undefined, "chrome never walked");
   assert.equal(world.counts["Application(System Events)"], undefined);
@@ -78,13 +77,13 @@ test("explicit windowId + tabIndex target; out-of-range tabIndex errors", async 
 
 test("active tab detection per browser kind", async () => {
   install({
-    browsers: [chrome([{ id: 1, active: 2, tabs: tabs(4, "c") }]), arc([{ id: "A", active: 1, tabs: tabs(3, "a") }]), safari([{ id: 3, active: 2, tabs: tabs(3, "s") }])],
-    cg: [{ owner: "Google Chrome" }, { owner: "Arc" }, { owner: "Safari" }],
+    browsers: [chrome([{ id: 1, active: 2, tabs: tabs(4, "c") }]), safari([{ id: 3, active: 2, tabs: tabs(3, "s") }])],
+    cg: [{ owner: "Google Chrome" }, { owner: "Safari" }],
   });
   const { o } = await call("list_tabs", {});
   const rows = Array.isArray(o) ? o : o.tabs;
-  assert.deepEqual(rows.filter((r) => r.active).map((r) => r.title), ["c2", "a1", "s2"]);
-  for (const [app, idx] of [["Google Chrome", 2], ["Arc", 1], ["Safari", 2]]) {
+  assert.deepEqual(rows.filter((r) => r.active).map((r) => r.title), ["c2", "s2"]);
+  for (const [app, idx] of [["Google Chrome", 2], ["Safari", 2]]) {
     await call("eval_js", { script: "window.picked = 1; return 1", target: { app } });
     assert.equal(world.page(app, 0, idx).picked, 1, app);
   }
@@ -97,23 +96,6 @@ test("list_tabs reads urls/titles in bulk, never per tab", async () => {
   assert.equal(rows.length, 50);
   assert.equal(world.counts["tabs.url()"], 1);
   assert.equal(world.counts["tab.url"] || 0, 0);
-});
-
-test("Arc background tab: every page tool refuses before calling execute", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(3, "a") }])], cg: [{ owner: "Arc" }] });
-  const target = { app: "Arc", tabIndex: 2 };
-  for (const [tool, args] of [["eval_js", { script: "return 1" }], ["eval_js", { script: "return 1", awaitPromise: true }], ["wait", { readyState: "complete" }], ["get_text", {}]]) {
-    const { r, t } = await call(tool, { ...args, target });
-    assert.equal(r.isError, true, tool);
-    assert.match(t, /^error: tab_not_visible: /, tool);
-  }
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
-test("Arc active tab: execute result is unwrapped one layer", async () => {
-  install({ browsers: [arc([{ id: "A", active: 1, tabs: tabs(3, "a") }])], cg: [{ owner: "Arc" }] });
-  const { o } = await call("eval_js", { script: "return {a: [1, 'x']}" });
-  assert.deepEqual(o, { a: [1, "x"] });
 });
 
 test("sync and async eval errors have the same shape", async () => {
@@ -204,15 +186,6 @@ test("navigate tells the caller a load it gave up on didn't finish", async () =>
   assert.match(o.error, /^timeout: https:\/\/slow\.test\/ had not committed/);
 });
 
-test("navigate on an Arc background tab sets the url without evaluating", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(2, "a") }])], cg: [{ owner: "Arc" }] });
-  const { r } = await call("navigate", { url: "https://n.test/", target: { tabIndex: 1 } });
-  assert.equal(r.isError, undefined);
-  assert.deepEqual(world.log.filter((l) => l[0] === "navigate"), [["navigate", "Arc", "https://n.test/"]]);
-  assert.equal(JSON.parse(r.content[0].text).waited, true);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
 test("new_tab and click run exactly once even when the call times out", async () => {
   let runs = 0;
   const hang = { run: async () => { runs++; throw new Error("osascript timed out after 30000ms: target tab unreachable"); } };
@@ -246,36 +219,30 @@ test("new_tab refuses to launch a browser or make a window implicitly", async ()
   assert.match(noWindow.t, /existing window/);
 });
 
-test("new_tab never selects the new Arc or Safari tab", async () => {
+test("new_tab never selects the new Safari tab", async () => {
   install({
-    browsers: [arc([{ id: "A", active: 0, tabs: tabs(1, "a") }]), safari([{ id: 2, active: 0, tabs: tabs(1, "s") }])],
-    cg: [{ owner: "Terminal" }, { owner: "Arc" }, { owner: "Safari" }],
+    browsers: [safari([{ id: 2, active: 0, tabs: tabs(1, "s") }])],
+    cg: [{ owner: "Terminal" }, { owner: "Safari" }],
   });
-  const arcTab = await call("new_tab", { app: "Arc", url: "about:blank" });
   const safariTab = await call("new_tab", { app: "Safari", url: "about:blank" });
-  assert.equal(arcTab.r.isError, undefined);
   assert.equal(safariTab.r.isError, undefined);
-  assert.equal(arcTab.o.tabId, "arc:new1");
   assert.match(safariTab.o.tabId, /^safari:2\.1\./);
   assert.equal(world.counts["tab.select"], undefined);
   assert.equal(world.counts["win.currentTab="], undefined);
-  assert.equal(world.counts["activate(Arc)"], undefined);
   assert.equal(world.counts["activate(Safari)"], undefined);
 });
 
 test("activate_tab selects via each browser's working verb", async () => {
   install({
-    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(3, "c") }]), arc([{ id: "A", active: 0, tabs: tabs(3, "a") }]), safari([{ id: 3, active: 0, tabs: tabs(3, "s") }])],
+    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(3, "c") }]), safari([{ id: 3, active: 0, tabs: tabs(3, "s") }])],
     cg: [{ owner: "Google Chrome" }],
   });
-  for (const app of ["Google Chrome", "Arc", "Safari"]) {
+  for (const app of ["Google Chrome", "Safari"]) {
     const { r } = await call("activate_tab", { target: { app, tabIndex: 2 } });
     assert.equal(r.isError, undefined, app);
   }
   assert.equal(world.counts["win.activeTabIndex="], 1);
-  assert.equal(world.counts["tab.select"], 1);
   assert.equal(world.counts["win.currentTab="], 1);
-  assert.equal(world.counts["activate(Arc)"], 1);
 });
 
 // Many tests prove a focus change or a window walk never happened by checking that
@@ -285,20 +252,19 @@ test("counter canary: the keys never-happened checks rely on are live", async ()
   install({
     browsers: [
       chrome([{ id: 1, active: 0, tabs: tabs(2, "c") }, { id: 2, active: 0, tabs: tabs(2, "d") }]),
-      arc([{ id: "A", active: 0, tabs: tabs(2, "a") }]),
       safari([{ id: 3, active: 0, tabs: tabs(2, "s") }]),
     ],
     cg: [{ owner: "Google Chrome" }],
   });
   await call("list_tabs", {});
-  for (const target of [{ app: "Google Chrome", windowId: 2, tabIndex: 1 }, { app: "Arc", tabIndex: 1 }, { app: "Safari", tabIndex: 1 }]) {
+  for (const target of [{ app: "Google Chrome", windowId: 2, tabIndex: 1 }, { app: "Safari", tabIndex: 1 }]) {
     const { r } = await call("activate_tab", { target });
     assert.equal(r.isError, undefined, target.app);
   }
   for (const key of [
     "windows[0](Google Chrome)", "windows[1](Google Chrome)", "win.id()", "win.index=",
-    "win.activeTabIndex=", "win.currentTab=", "tab.select",
-    "activate(Google Chrome)", "activate(Arc)", "activate(Safari)",
+    "win.activeTabIndex=", "win.currentTab=",
+    "activate(Google Chrome)", "activate(Safari)",
   ]) assert.ok(world.counts[key] > 0, key);
 });
 
@@ -397,83 +363,17 @@ test("unknown tabId is stale_tab; unknown browser is no_browser; browser names m
 
 test("new_tab without app opens in the browser the user is looking at", async () => {
   install({
-    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(1, "c") }]), arc([{ id: "A", active: 0, tabs: tabs(1, "a") }])],
-    cg: [{ owner: "Terminal" }, { owner: "Arc" }, { owner: "Google Chrome" }],
+    browsers: [chrome([{ id: 1, active: 0, tabs: tabs(1, "c") }]), { name: "Google Chrome Canary", kind: "chrome", windows: [{ id: 2, active: 0, tabs: tabs(1, "a") }] }],
+    cg: [{ owner: "Terminal" }, { owner: "Google Chrome Canary" }, { owner: "Google Chrome" }],
   });
   const { o } = await call("new_tab", { url: "about:blank" });
-  assert.deepEqual({ ...o, note: undefined }, { app: "Arc", tabId: "arc:new1", shown: false, note: undefined });
+  assert.deepEqual({ ...o, note: undefined }, { app: "Google Chrome Canary", tabId: "canary:new1", note: undefined });
 });
 
 test("tool descriptions and instructions never name a browser", async () => {
   const { TOOLS, INSTRUCTIONS } = await import("../server.js");
   const text = JSON.stringify(TOOLS) + INSTRUCTIONS;
   assert.doesNotMatch(text, /\b(Chrome|Chromium|Arc|Safari|Brave|Edge|Vivaldi|Canary)\b/);
-});
-
-test("Arc list_tabs follows the sidebar, not win.tabs order; tabIndex means that row", async () => {
-  // Raw order is scrambled; Favorites (topApp) are mixed in, as in real Arc.
-  const raw = [
-    { id: "u2", url: "https://u2.test/", title: "u2" },
-    { id: "f0", url: "https://f0.test/", title: "f0", location: "topApp" },
-    { id: "p0", url: "https://p0.test/", title: "p0", location: "pinned" },
-    { id: "u1", url: "https://u1.test/", title: "u1" },
-  ];
-  install({ browsers: [arc([{ id: "A", active: 3, sidebar: ["p0", "u1", "u2"], tabs: raw }])], cg: [{ owner: "Arc" }] });
-  const { o } = await call("list_tabs", {});
-  assert.deepEqual(o.tabs.map((t) => t.tabId), ["arc:f0", "arc:p0", "arc:u1", "arc:u2"]);
-  assert.equal(o.tabs[0].favorite, true);
-  assert.equal(o.tabs[1].pinned, true);
-  assert.equal(o.tabs[2].active, true);
-  await call("eval_js", { script: "window.hit = 1; return 1", target: { tabIndex: 2 } });
-  assert.equal(world.page("Arc", 0, 3).hit, 1);
-});
-
-test("windows sharing tabs: each tab listed once, tabId runs through the window showing it", async () => {
-  const shared = tabs(3, "a");
-  install({
-    browsers: [arc([{ id: "W1", active: 0, tabs: shared }, { id: "W2", active: 2, tabs: shared }])],
-    cg: [{ owner: "Arc" }],
-  });
-  const { o } = await call("list_tabs", {});
-  assert.deepEqual(o.tabs.map((t) => [t.tabId, !!t.active]), [["arc:a0", true], ["arc:a1", false], ["arc:a2", true]]);
-  assert.equal(world.counts["tabs.url()"], 1, "shared windows read urls once");
-  // a2 is background in W1 (execute would hang there) but active in W2.
-  const { r, o: v } = await call("eval_js", { script: "window.hit = 1; return 7", target: { tabId: "arc:a2" } });
-  assert.equal(r.isError, undefined, r.content[0].text);
-  assert.equal(v, 7);
-  assert.equal(world.page("Arc", 1, 2).hit, 1);
-});
-
-test("Arc list_tabs gives the same rows when the all-windows read fails", async () => {
-  const shared = tabs(3, "a");
-  const spec = () => [{ id: "W1", active: 0, tabs: shared }, { id: "W2", active: 2, tabs: shared }, { id: "W3", active: 1, sidebar: ["b1", "b0"], tabs: tabs(2, "b") }];
-  install({ browsers: [arc(spec())], cg: [{ owner: "Arc" }] });
-  const bulk = (await call("list_tabs", {})).o;
-  install({ browsers: [arc(spec())], cg: [{ owner: "Arc" }] });
-  world.state.arcBulkFails = true;
-  assert.deepEqual((await call("list_tabs", {})).o, bulk);
-  assert.deepEqual(bulk.tabs.map((t) => [t.tabId, !!t.active]), [["arc:a0", true], ["arc:a1", false], ["arc:a2", true], ["arc:b1", true], ["arc:b0", false]]);
-});
-
-test("an Arc tabId active in no window is refused as not visible, never executed", async () => {
-  const shared = tabs(3, "a");
-  install({ browsers: [arc([{ id: "W1", active: 0, tabs: shared }, { id: "W2", active: 0, tabs: shared }])], cg: [{ owner: "Arc" }] });
-  const { r, t } = await call("eval_js", { script: "return 1", target: { tabId: "arc:a1" } });
-  assert.equal(r.isError, true);
-  assert.match(t, /^error: tab_not_visible: /);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
-test("tabId plus windowId only looks in that window", async () => {
-  const shared = tabs(3, "a");
-  install({ browsers: [arc([{ id: "W1", active: 0, tabs: shared }, { id: "W2", active: 2, tabs: shared }])], cg: [{ owner: "Arc" }] });
-  // a2 is shown in W2, but the caller pinned W1, where it is in the background.
-  const pinned = await call("eval_js", { script: "return 1", target: { tabId: "arc:a2", windowId: "W1" } });
-  assert.match(pinned.t, /^error: tab_not_visible: /);
-  const other = await call("eval_js", { script: "return 2", target: { tabId: "arc:a2", windowId: "W2" } });
-  assert.equal(other.o, 2);
-  const none = await call("eval_js", { script: "return 3", target: { tabId: "arc:a2", windowId: "W9" } });
-  assert.match(none.t, /^error: stale_tab: /);
 });
 
 test("Chrome windows whose tabs report no ids list windowId/tabIndex rows that still target", async () => {
@@ -485,90 +385,12 @@ test("Chrome windows whose tabs report no ids list windowId/tabIndex rows that s
   assert.equal(world.page("Google Chrome", 0, 0).hit, 1);
 });
 
-test("a window showing no tab is skipped, not read as tab 0", async () => {
-  install({
-    browsers: [arc([{ id: "NEW", active: null, tabs: tabs(2, "a") }, { id: "OLD", active: 1, tabs: tabs(2, "b") }])],
-    cg: [{ owner: "Arc" }],
-  });
-  const { r } = await call("eval_js", { script: "window.hit = 1; return 1" });
-  assert.equal(r.isError, undefined, r.content[0].text);
-  assert.equal(world.page("Arc", 1, 1).hit, 1);
-  const { o } = await call("list_tabs", {});
-  assert.deepEqual(o.tabs.filter((t) => t.active).map((t) => t.tabId), ["arc:b1"]);
-});
-
-test("Arc screenshot picks the CG window by title, pairing same-titled windows front to back", () => {
-  install({
-    browsers: [arc([
-      { id: "W1", active: 0, name: "Docs", tabs: tabs(1, "a") },
-      { id: "W2", active: 0, name: "Mail", tabs: tabs(1, "b") },
-      { id: "W3", active: 0, name: "Mail", tabs: tabs(1, "c") },
-    ])],
-    cg: [
-      { owner: "Arc", wid: 10, name: "Mail" },
-      { owner: "Arc", wid: 11, name: "Docs" },
-      { owner: "Arc", wid: 12, name: "Mail" },
-    ],
-  });
-  const wid = (id) => JSON.parse(world.run(`JSON.stringify(__perch.shotGeom({ target: { windowId: "${id}" } }))`)).windowNumber;
-  assert.deepEqual([wid("W1"), wid("W2"), wid("W3")], [11, 10, 12]);
-});
-
-test("new_tab on Arc refuses a data: url before making any tab", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(1, "a") }])], cg: [{ owner: "Arc" }] });
-  const { r, t } = await call("new_tab", { app: "arc", url: "data:text/html,<p>x</p>" });
-  assert.equal(r.isError, true);
-  assert.match(t, /^error: bad_url: new_tab takes an absolute http\(s\) or file URL, or about:blank; got data$/);
-  assert.equal(world.tabsOf("Arc", 0).length, 1);
-  assert.deepEqual(world.log, []);
-});
-
-test("new_tab on Arc accepts about:blank, which Arc refuses at creation", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(1, "a") }])], cg: [{ owner: "Arc" }] });
-  const { r, o } = await call("new_tab", { app: "arc", url: "about:blank" });
-  assert.equal(r.isError, undefined, r.content[0].text);
-  assert.equal(world.tabsOf("Arc", 0)[1].page.url, "about:blank");
-  assert.equal(o.tabId, "arc:new1");
-  // Created on Arc's own new-tab page, then pointed at the url, in that order.
-  assert.deepEqual(world.log.filter((l) => l[0] === "newTab" || l[0] === "navigate"),
-    [["newTab", "Arc", "arc://newtab"], ["navigate", "Arc", "about:blank"]]);
-  // Still a background tab: nothing selected, Arc not brought forward.
-  assert.equal(world.counts["tab.select"], undefined);
-  assert.equal(world.counts["activate(Arc)"], undefined);
-});
-
-test("new_tab on Arc says so when it can't find the tab it made for an about: url", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(1, "a") }])], cg: [{ owner: "Arc" }] });
-  world.state.tabIdsFail = true;
-  const { r, t } = await call("new_tab", { app: "arc", url: "about:blank" });
-  assert.equal(r.isError, true);
-  assert.match(t, /^error: no_browser: Arc made no tab perch could find for about:blank/);
-  assert.equal(world.log.filter((l) => l[0] === "navigate").length, 0);
-});
-
-test("page JS on a browser-internal page is refused at once, not left to hang", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: [{ id: "n", url: "arc://newtab/", title: "New Tab" }] }])], cg: [{ owner: "Arc" }] });
-  const { r, t } = await call("eval_js", { script: "return 1" });
-  assert.equal(r.isError, true);
-  assert.match(t, /^error: tab_not_scriptable: /);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
 test("a new blank Safari tab's handle matches what list_tabs reports and resolves", async () => {
   install({ browsers: [safari([{ id: 7, active: 0, tabs: tabs(1, "s") }])], cg: [{ owner: "Safari" }] });
   const { o } = await call("new_tab", { app: "safari", url: "about:blank" });
   const { o: listed } = await call("list_tabs", { app: "safari" });
   assert.ok(listed.tabs.some((t) => t.tabId === o.tabId), `${o.tabId} not in ${listed.tabs.map((t) => t.tabId)}`);
   world.winSpec("Safari", 0).active = 1;
-  const { r } = await call("eval_js", { script: "return 1", target: { tabId: o.tabId } });
-  assert.equal(r.isError, undefined, r.content[0].text);
-});
-
-test("Arc new_tab waits out url() reads that throw before the URL commits", async () => {
-  install({ browsers: [arc([{ id: "A", active: 0, tabs: tabs(1, "a") }])], cg: [{ owner: "Arc" }] });
-  world.state.arcSlowUrl = { throws: 2, reads: 3 };
-  const { o } = await call("new_tab", { app: "arc", url: "about:blank" });
-  world.winSpec("Arc", 0).active = 1;
   const { r } = await call("eval_js", { script: "return 1", target: { tabId: o.tabId } });
   assert.equal(r.isError, undefined, r.content[0].text);
 });

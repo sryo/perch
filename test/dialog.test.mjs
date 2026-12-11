@@ -574,7 +574,7 @@ test("a pick whose click opens alert() reports dialog_open, not a timeout", { ti
 
 // ---- a leave-page prompt drawn as a sheet on the browser window ----
 
-// As Arc draws a beforeunload prompt: an AXSheet on the browser window itself,
+// A beforeunload prompt drawn as an AXSheet on the browser window itself,
 // localized, its default button (leave) rightmost and first in AX order.
 const leaveSheet = (extra = {}) => ({ pid: 40, parent: 400, blocks: 5, texts: ["¿Deseas abandonar el sitio?", "Es posible que no se guarden los cambios."], buttons: ["Abandonar", "Cancelar"], ...extra });
 const LEAVE_MSG = "¿Deseas abandonar el sitio? Es posible que no se guarden los cambios.";
@@ -661,14 +661,6 @@ const soloWorld = (name, kind, pid, wid, url) => {
   DAEMONS.slow = world.daemon;
   return JSON.parse(world.run(`JSON.stringify(__perch.listTabs({}))`)).rows[0].tabId;
 };
-
-test("an Arc leave-page sheet, with no bounded probe, is reported and answered on structure alone", async () => {
-  const tabId = soloWorld("Arc", "arc", 70, 700, "https://business.test/");
-  assert.deepEqual(dialogsOf({ tabId }), [{ kind: "leave", message: LEAVE_MSG }]);
-  const { o } = await call("press", { key: "Escape", dialog: true, target: { tabId } });
-  assert.deepEqual(o, { ok: true, dialog: "leave", message: LEAVE_MSG, answer: "dismiss" });
-  assert.deepEqual(world.state.axActions.map((a) => a.title), ["Cancelar"]);
-});
 
 test("Safari sheets are never taken for a leave-page prompt", async () => {
   const tabId = soloWorld("Safari", "safari", 60, 600, "https://a.test/");

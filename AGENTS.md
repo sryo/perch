@@ -19,7 +19,6 @@ perch exposes MCP tools for driving the user's own macOS browsers: tabs, navigat
 │   ├── smoke.mjs    # live stdio smoke test (npm run smoke)
 │   ├── trusted-live.mjs  # live trusted click/fill/press/select and new-tab checks (--yes; --background...)
 │   ├── dialog-live.mjs   # live alert/confirm/prompt check (--yes)
-│   ├── navigate-live.mjs # live Arc background-tab navigate check (--yes --arc; --background)
 │   ├── bench.mjs    # live latency/payload bench vs bench/baseline.json
 │   ├── versions.mjs # A/B of perch versions, live or --offline
 │   ├── compare.mjs  # perch side of the perch vs Claude in Chrome suite
@@ -38,7 +37,7 @@ perch exposes MCP tools for driving the user's own macOS browsers: tabs, navigat
 ## Architecture
 
 ```
-MCP client <--stdio--> server.js <--osascript REPL--> jxaRuntime --Apple Events--> Chrome / Arc / Safari / ...
+MCP client <--stdio--> server.js <--osascript REPL--> jxaRuntime --Apple Events--> Chrome / Safari / ...
                                                           \--tab.execute / doJavaScript--> page scripts
 ```
 
@@ -67,10 +66,10 @@ A warm REPL runs a realistic script in about 25ms against about 90ms cold; the s
 
 `procs()` does one `CGWindowListCopyWindowInfo` read (about 4ms): on-screen z-order of browsers, the frontmost app, pids and CGWindowIDs. No System Events.
 - **Search order:** on-screen browsers topmost first, then the rest of `BROWSERS` in declared order, checked with `running()`; the walk stops at the first match.
-- **Default target:** with no target, the active tab of the topmost window of the first candidate. A window showing no tab (a fresh Arc window) is skipped. The default target and `tabIndex` never stamp pages.
-- **Tab handles:** clients never branch on browser. `tabId` is an opaque `<key>:<raw>` handle (`key` from `BROWSERS`), so `{tabId}` alone targets a tab in any browser; the key matters because Chromium tab ids collide across Chromium apps. Chrome and Arc targets are pinned by id even when given by position, since `tabs[i]` is re-evaluated on every use. `tabIndex` and `windowId` are still accepted in `target` but not listed; rows carry only the handle, except a row whose tab id can't be read.
+- **Default target:** with no target, the active tab of the topmost window of the first candidate. A window showing no tab is skipped. The default target and `tabIndex` never stamp pages.
+- **Tab handles:** clients never branch on browser. `tabId` is an opaque `<key>:<raw>` handle (`key` from `BROWSERS`), so `{tabId}` alone targets a tab in any browser; the key matters because Chromium tab ids collide across Chromium apps. Chrome targets are pinned by id even when given by position, since `tabs[i]` is re-evaluated on every use. `tabIndex` and `windowId` are still accepted in `target` but not listed; rows carry only the handle, except a row whose tab id can't be read.
 - **Safari handles:** Safari tabs have no id, so a handle is `safari:<windowId>.<index>.<url hash>`, re-found by URL within its recorded window, and a navigation makes it stale (so `navigate` returns the current handle). Which same-URL tab is the handle's is settled by a stamp the handle writes to `window.__perch_h` on its first page JS (`stampGuard`, in the same execute), plus the window's tab counts at the last read (`stampCounts`). The rule: **a Safari handle never runs on a tab it can't prove is its own; when unsure it is `stale_tab`**, since the other tab at that URL is likely the user's. Every tracking map is capped and eviction fails closed. A tab found off its recorded index answers `moved: true` with its refreshed `tabId`. Pinned by `test/safari-handle.test.mjs` and `test/perf-budget.test.mjs`.
-- **close_tab is strict:** only an explicit `tabId` (or `target.tabId`), only the recorded window, only the tab at the recorded index still showing the URL; a moved tab is `stale_tab`. It refuses a window's last tab (Arc: the space's last tab) and never selects or activates anything. Pinned by `test/close-tab.test.mjs`.
+- **close_tab is strict:** only an explicit `tabId` (or `target.tabId`), only the recorded window, only the tab at the recorded index still showing the URL; a moved tab is `stale_tab`. It refuses a window's last tab and never selects or activates anything. Pinned by `test/close-tab.test.mjs`.
 - **Apple Event budget:** live, each Apple Event to a browser costs about one display frame (~16.7ms), while `procs()` and `running()` cost under 3ms, so latency is the event count. `evalJs` first tries `quickExec` (one event, through the remembered window hint), and falls back to `resolve` only when the script cannot have run. Every page call and tab read goes through `onTab`; a tab found nowhere is `stale_tab`, which ends polls at once. `list_tabs` reads each app's windows in bulk and interleaves browsers, so several take about as long as the slowest. Never touch a quit app's windows (`alive`): JXA relaunches it. Pinned by `test/perf-budget.test.mjs`, `test/call-events.test.mjs` and `test/list-tabs.test.mjs`.
 - **Browser names:** `matchApp` matches `app` loosely: case-insensitive name, key, or a unique substring.
 - **Errors:** thrown errors start with a browser-neutral code that clients branch on: `tab_not_visible` (needs the tab its window shows), `stale_tab` (re-run `list_tabs`), `window_offscreen` (minimized, another Space, or no CG entry), `no_browser`, `timeout`, `dialog_open`, `tab_not_scriptable` (a browser-internal page), `bad_url` (a `navigate` or `new_tab` url not absolute http(s), `file://` or `about:blank`), `bad_args` (refused before any Apple Event), all of them in `CODED`, plus two outside it, from trusted input and the frame walk: `window_ambiguous` (another window shares the frame, or two instances are on screen) and `frames_unreadable` (Accessibility could not read the page's frames). Tool descriptions and `INSTRUCTIONS` never name a browser (`test/runtime.test.mjs`); permission messages are the exception. `needs_focus`: a call that would move the user's focus (`raise:true`, `activate_tab`, `new_tab` outside Safari) without the user's grant; nothing was sent.
@@ -79,17 +78,7 @@ A warm REPL runs a realistic script in about 25ms against about 90ms cold; the s
 
 ### JXA access patterns
 
-Read collections lazily (`app.windows[i]`, `win.tabs[i]`), never with the called form (`app.windows()`): the called form loses the bridge context on Arc, and later property chains throw "Can't convert types". Multi-tab reads use bulk property access (`win.tabs.url()`), about 30x faster than per-tab loops; on Arc windows with hundreds of tabs that is the difference between working and timing out.
-
-### Arc quirks
-
-- **Double encoding:** `execute` JSON-stringifies whatever the page returns, so `exec` unwraps one layer.
-- **Active tab:** `win.activeTabIndex()` and `win.currentTab` throw; `win.activeTab.id()` works (and throws on a window showing no tab).
-- **Tab order:** `win.tabs` order is unrelated to the sidebar and includes Favorites; `arcOrder` builds the display order (Favorites, then the active space's sidebar), and Arc's `tabIndex` is a row in it.
-- **Shared windows:** windows on one space share a tab set, and one tab can be active in several windows. `execute` works only through a window where the tab is active and hangs through any other; `list_tabs` lists each Arc tab once, under the frontmost window showing it.
-- **Switching tabs:** writing `activeTab` is forbidden, but `tab.select()` switches without raising.
-- **Background tabs:** `execute` hangs on a background tab and on `arc:` pages, so `visibleGuard` refuses first (`tab_not_visible`); trusted input refuses `arc:` pages.
-- **Geometry:** Arc has no geometry verbs, so its frame comes from its CGWindowList entry, matched by title; ambiguous pairing is `window_offscreen`. Pinned by `test/window-match.test.mjs`.
+Read collections lazily (`app.windows[i]`, `win.tabs[i]`), never with the called form (`app.windows()`): the called form can lose the bridge context, and later property chains throw "Can't convert types". Multi-tab reads use bulk property access (`win.tabs.url()`), about 30x faster than per-tab loops; on windows with hundreds of tabs that is the difference between working and timing out.
 
 ### Chrome's isolated world
 
@@ -110,7 +99,7 @@ Another tool may run its own copy of the user's browser (headless, own profile).
 
 ### Loft
 
-`new_tab {loft}`: a window on a loft: `true` (`$LOFT_HOME/holder.json`), an id (`lofts/<id>.json`) or `WxH` (perch makes one for that window alone, `--owner` its pid and `--label` its folder, and downs it when the window closes). Without the grant, Chromium is used only while the user is away (the app they left gets the front back); otherwise, and for Arc, Safari takes it (`open -g` if needed; `note`), except for a site a room is signed in to: `no_browser` naming the room, nothing opened. Node checks the pid, the runtime the display (`0x6c66`/`0x7466`). **perch makes and closes only its own loft windows** and lofts; `loftArm` hides them from untargeted calls. A loft window unused `loftIdle.ms` (10 min, `PERCH_LOFT_IDLE_MS`; per window) is closed, its loft downed; its handle says so. perch exiting closes them all first. Pinned by `test/loft.test.mjs`.
+`new_tab {loft}`: a window on a loft: `true` (`$LOFT_HOME/holder.json`), an id (`lofts/<id>.json`) or `WxH` (perch makes one for that window alone, `--owner` its pid and `--label` its folder, and downs it when the window closes). Without the grant, Chromium is used only while the user is away (the app they left gets the front back); otherwise Safari takes it (`open -g` if needed; `note`), except for a site a room is signed in to: `no_browser` naming the room, nothing opened. Node checks the pid, the runtime the display (`0x6c66`/`0x7466`). **perch makes and closes only its own loft windows** and lofts; `loftArm` hides them from untargeted calls. A loft window unused `loftIdle.ms` (10 min, `PERCH_LOFT_IDLE_MS`; per window) is closed, its loft downed; its handle says so. perch exiting closes them all first. Pinned by `test/loft.test.mjs`.
 
 ## Rules the code can't show
 
@@ -121,7 +110,7 @@ Another tool may run its own copy of the user's browser (headless, own profile).
 - **Owner tokens.** Several perch servers (one per session) can drive the same tab, and `withTabLock` is per process. Every multi-step page state (`__perch_rb`, `__perch_quiet`, `__perch_select`, `__perch_ta`, `__perch_blank`, `__perch_up`, `__perch_shot`, `__perch_fr` late records) carries its call's key and a page-made owner token. A phase that finds another call's state answers `{lost, tok}` before acting, and the runtime ends the call with an `ok:false` "another perch call on this tab took over ..." (or, when the other state is fresh, refuses up front with "... is mid-<action>; nothing was set, retry"). Another server can only lengthen a `wait {quiet}`, never shorten it. Pinned by `test/cross-server-state.test.mjs`.
 - **No user values in code.** JXA goes to `osascript` as one argument or one REPL line; runtime arguments are JSON; page scripts read arguments only from `A`; user JS for `eval_js` is embedded through the wrappers.
 - **Background tabs throttle timers** to about 1/s. Anything that must wait polls from JXA (`poll`), never `setTimeout` in the page. A hidden tab's `blur()` and `focus()` fire no events, so perch dispatches them itself where widgets depend on them.
-- **Dropped replies.** Chrome never replies to an `execute` that lands while a navigation replaces the document, and JXA commands take no timeout, so page JS on a pinned Chromium tab goes through bounded NSAppleScript handlers (`execWithin`, `pollExec`, `stepExec`, compiled once per tab in `asScript`; the error Ref, which can hold a freed dictionary, is never read). A read-only poll counts a dropped reply as "not yet"; **a step with side effects (a click, a pick, a kick) is never sent twice**, and its dropped reply is a `timeout` saying it may have run. Reads after a step never say "retry", but that the step ran and to check the page. Arc, Safari and a browser with a second instance take the plain, unbounded execute. Pinned by `test/nav-poll.test.mjs` and `test/wait-deadline.test.mjs`.
+- **Dropped replies.** Chrome never replies to an `execute` that lands while a navigation replaces the document, and JXA commands take no timeout, so page JS on a pinned Chromium tab goes through bounded NSAppleScript handlers (`execWithin`, `pollExec`, `stepExec`, compiled once per tab in `asScript`; the error Ref, which can hold a freed dictionary, is never read). A read-only poll counts a dropped reply as "not yet"; **a step with side effects (a click, a pick, a kick) is never sent twice**, and its dropped reply is a `timeout` saying it may have run. Reads after a step never say "retry", but that the step ran and to check the page. Safari and a browser with a second instance take the plain, unbounded execute. Pinned by `test/nav-poll.test.mjs` and `test/wait-deadline.test.mjs`.
 - **Deadlines count from the call's start.** `poll` takes the caller's `start` and caps each run at the time left, so a timed-out `wait`, `wait {quiet}` or `awaitPromise` ends within about one interval plus one bounded execute past its timeout.
 - **Page faults are neutral.** A perch page script that throws becomes `{ok:false, error:'<tool>: the page script failed on this page (<Name>); nothing verified'}` (no `isError`), keeping `delivery`/`point` when trusted input already went out. Only `eval_js`, whose script is the caller's, keeps the raw `{__perch_error, __perch_error_name, __perch_error_stack_head}` shape. A lost page state (a pick that reloaded the page) is `ok:false` "the page changed ...; not verified", never a pick. Pinned by `test/page-fault.test.mjs` and `test/page-state-lost.test.mjs`.
 - **`file:` URLs stay allowed.** avis opens local prototype files; never block `file://` in `navigate`, `new_tab` or `checkUrl`. `test/url-policy.test.mjs` pins every place the runtime hands a browser a url.
@@ -158,10 +147,9 @@ The contracts live in `docs/contracts/`, one file per area, so a session loads o
 |---|---|---|---|---|
 | Google Chrome (+Beta/Canary) | yes | yes | yes | Reference target. |
 | Brave / Edge / Vivaldi | yes | yes | yes | Same dictionary as Chrome. |
-| Arc | active tab only | yes | yes | See Arc quirks. No `loft` window. |
 | Safari | any tab | yes | yes | `new_tab` pushes `Tab({url})` into the front window; if that throws it is `no_browser`, with no keystroke fallback. No bounded page call, so no dialog proof and no in-call `fill {fields}` re-read. |
 
-Live verification is Chrome Canary first; Arc and Safari paths not run live have only the fake world. When a behaviour is unverified live, say so in the commit message rather than here.
+Live verification is Chrome Canary first; Safari paths not run live have only the fake world. When a behaviour is unverified live, say so in the commit message rather than here.
 
 ## Permissions
 
@@ -191,7 +179,6 @@ Each blocked layer returns an actionable error naming the exact toggle (`ERR.jsO
   - `npm run smoke` reuses an existing scratch tab; `--with-tab-creation` opts into checks that may focus the browser.
   - `scripts/trusted-live.mjs --yes`: `--background` (and `--background-press`, `--background-select` on `test/fixtures/trusted-select.html`) need an active scratch tab in a window behind another app; `--background-fill` tests an inactive scratch tab, minimized too; `--new-tab` needs an about:blank scratch tab (shown in its window with `--background`) and closes the tabs it opened.
   - `scripts/dialog-live.mjs --yes` needs an about:blank tab active in its window.
-  - `scripts/navigate-live.mjs --yes --arc` needs an about:blank tab in Arc's front window that the window doesn't show, with Arc in front (another app in front for `--background`).
 
 ## Rules for changes
 

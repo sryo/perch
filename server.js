@@ -23,7 +23,6 @@ export const BROWSERS = [
   { app: "Microsoft Edge",       kind: "chrome", key: "edge",        bundle: "com.microsoft.edgemac" },
   { app: "Vivaldi",              kind: "chrome", key: "vivaldi",     bundle: "com.vivaldi.Vivaldi" },
   { app: "Helium",               kind: "chrome", key: "helium",      bundle: "net.imput.helium" },
-  { app: "Arc",                  kind: "arc",    key: "arc",         bundle: "company.thebrowser.Browser" },
   { app: "Safari",               kind: "safari", key: "safari",      bundle: "com.apple.Safari" },
 ];
 
@@ -46,7 +45,6 @@ function jxaRuntime(BROWSERS, HANG) {
   // Errors start with a stable, browser-neutral code that clients branch on.
   const notVisible = (what) => "tab_not_visible: " + what + " needs the tab its window shows; retry later, new_tab {url, loft:true}, new_tab {from, app:\"room:<name>\"}, or activate_tab (takes focus)";
   const OFFSCREEN = "window_offscreen: the browser window isn't on screen (minimized or on another Space)";
-  const NEW_TAB_UNSHOWN = "page tools get tab_not_visible until it is shown: activate_tab (takes focus) when the user is away, or navigate a tab its window shows";
   const AMBIGUOUS = "window_ambiguous: another window of this browser has the same frame, so perch can't tell which is the target's; move or resize one";
   const TWINS = "window_ambiguous: two instances of this browser have windows on screen, so perch can't tell which is the target's; quit the other one";
 
@@ -123,13 +121,11 @@ function jxaRuntime(BROWSERS, HANG) {
   // Chromium handle -> {w: window position, id: the tab's native id}, learned
   // from list_tabs, new_tab and resolve. `windows[w].tabs.byId(id)` pins the
   // exact tab, so a wrong hint can only miss (errAENoSuchObject), never mis-target.
-  // Arc's go to `arcHints`, and only for a window that showed the tab: Arc windows
-  // share tabs, so a hint counts only while `windows[w].activeTab.id()` is the tab.
-  let hints = {}, arcHints = {}, hintCount = 0;
+  let hints = {}, hintCount = 0;
   function hint(name, id, w) {
-    if ((KIND[name] !== "chrome" && KIND[name] !== "arc") || id == null) return;
-    if (++hintCount > 5000) { hints = {}; arcHints = {}; hintCount = 0; }
-    (KIND[name] === "arc" ? arcHints : hints)[handle(name, id)] = { w: w, id: id };
+    if (KIND[name] !== "chrome" || id == null) return;
+    if (++hintCount > 5000) { hints = {}; hintCount = 0; }
+    hints[handle(name, id)] = { w: w, id: id };
   }
 
   // AppKit's classes (NSRunningApplication, NSWorkspace, NSBitmapImageRep) exist
@@ -198,38 +194,14 @@ function jxaRuntime(BROWSERS, HANG) {
     });
   }
 
-  // -1 when the window shows no tab (a fresh Arc window) or the read fails.
+  // -1 when the window shows no tab or the read fails.
   function activeIndex(kind, win, tabs) {
     try {
       if (kind === "chrome") return win.activeTabIndex() - 1;
-      if (kind === "arc") return tabs.id().indexOf(win.activeTab.id());
       return win.currentTab.index() - 1;
     } catch (e) { return -1; }
   }
 
-  // Arc's `win.tabs` order is unrelated to the sidebar (effectively random) and
-  // includes Favorites. Display order: Favorites, then the active space's sidebar,
-  // then anything left. order[k] is the raw `win.tabs` position of display row k.
-  function arcOrder(win) {
-    let loc = [], side = [];
-    const ids = win.tabs.id();
-    try { loc = win.tabs.location(); } catch (e) {}
-    try { side = win.activeSpace.tabs.id(); } catch (e) {}
-    return arcSort(ids, loc, side);
-  }
-  function arcSort(ids, loc, side) {
-    const pos = {}, seen = {}, order = [];
-    ids.forEach(function (id, i) { pos[id] = i; });
-    const add = function (i) { if (i != null && !seen[ids[i]]) { seen[ids[i]] = true; order.push(i); } };
-    ids.forEach(function (id, i) { if (loc[i] === "topApp") add(i); });
-    side.forEach(function (id) { add(pos[id]); });
-    ids.forEach(function (id, i) { add(i); });
-    return { ids: ids, loc: loc, order: order };
-  }
-
-  // Arc windows on one space share the same tabs, and a tab can be active in
-  // several windows at once. execute only works through a window where the tab is
-  // active (it hangs through any other), so a tabId prefers such a window.
   function resolveById(want, P, shownFirst) {
     const key = String(want.raw);
     // A hinted Chromium window first: one event instead of a window walk. A caller
@@ -246,20 +218,11 @@ function jxaRuntime(BROWSERS, HANG) {
       } catch (e) {}
       delete hints[want.tabId];
     }
-    // A hinted Arc window that still shows the tab: one event, and no isActive later.
-    const ah = want.windowId == null && arcHints[want.tabId];
-    if (ah && alive(want.app, P)) {
-      const win = app(want.app).windows[ah.w];
-      let shown = null; try { shown = win.activeTab.id(); } catch (e) {}
-      if (shown != null && String(shown) === key) return { tab: win.tabs.byId(ah.id), idx: null, tabId: ah.id, kind: "arc", app: want.app, win, w: ah.w, P, shown: true };
-      delete arcHints[want.tabId];
-    }
     for (const name of candidates(P, want.app)) {
       const a = app(name), kind = KIND[name];
       if (kind === "safari") continue;
       let n;
       try { n = a.windows.length; } catch (e) { continue; }
-      let fallback = null;
       for (let w = 0; w < n; w++) {
         const win = a.windows[w];
         if (want.windowId != null) {
@@ -271,12 +234,9 @@ function jxaRuntime(BROWSERS, HANG) {
         const i = ids.map(String).indexOf(key);
         if (i < 0) continue;
         const t = { tab: win.tabs.byId(ids[i]), idx: i, tabId: ids[i], kind, app: name, win, w, P };
-        if (kind === "arc" && !isActive(t)) { if (!fallback) fallback = t; continue; }
-        if (kind === "arc") t.shown = true;
         hint(name, ids[i], w);
         return t;
       }
-      if (fallback) return fallback;
     }
     throw new Error("stale_tab: tab " + want.tabId + " is gone; re-run list_tabs");
   }
@@ -355,7 +315,7 @@ function jxaRuntime(BROWSERS, HANG) {
     const note = function (e, name) { if (!blocked && e && (UNLISTED.indexOf(e.errorNumber) >= 0 || QUIT.indexOf(e.errorNumber) >= 0)) { blocked = e; blockedApp = name; } };
     // The front window's shown tab in one event; a window showing no tab (or no
     // window) falls through to the walk.
-    const w0 = want.windowId == null && want.tabIndex == null && (KIND[names[0]] === "chrome" || KIND[names[0]] === "arc") ? userWin(names[0]) : -1;
+    const w0 = want.windowId == null && want.tabIndex == null && KIND[names[0]] === "chrome" ? userWin(names[0]) : -1;
     if (w0 >= 0) {
       try {
         const win = app(names[0]).windows[w0], id = win.activeTab.id();
@@ -376,17 +336,6 @@ function jxaRuntime(BROWSERS, HANG) {
         }
         let tabs, len;
         try { tabs = win.tabs; len = tabs.length; if (!len) continue; } catch (e) { note(e, name); continue; }
-        if (kind === "arc") {
-          let id;
-          if (want.tabIndex != null) {
-            const o = arcOrder(win);
-            if (want.tabIndex < 0 || want.tabIndex >= o.order.length) throw new Error("stale_tab: tabIndex " + want.tabIndex + " out of range; window has " + o.order.length + " tabs");
-            id = o.ids[o.order[want.tabIndex]];
-          } else {
-            try { id = win.activeTab.id(); } catch (e) { continue; }
-          }
-          return { tab: tabs.byId(id), idx: want.tabIndex, tabId: id, kind, app: name, win, w, P };
-        }
         const idx = want.tabIndex != null ? want.tabIndex : activeIndex(kind, win, tabs);
         if (idx < 0 || idx >= len) {
           if (want.tabIndex != null) throw new Error("stale_tab: tabIndex " + want.tabIndex + " out of range; window has " + len + " tabs");
@@ -419,7 +368,6 @@ function jxaRuntime(BROWSERS, HANG) {
         if (t.tabId != null) return String(t.win.activeTab.id()) === String(t.tabId);
         return t.win.activeTabIndex() === t.idx + 1;
       }
-      if (t.kind === "arc") return String(t.win.activeTab.id()) === String(t.tabId);
       return t.win.currentTab.index() === t.idx + 1;
     } catch (e) { return false; }
   }
@@ -430,8 +378,6 @@ function jxaRuntime(BROWSERS, HANG) {
     try {
       // Chrome has no tab `select` verb; re-read the position, since it may have moved.
       if (t.kind === "chrome") t.win.activeTabIndex = (t.tabId != null ? t.win.tabs.id().map(String).indexOf(String(t.tabId)) : t.idx) + 1;
-      // Arc forbids writing activeTab/currentTab; its `select` verb works.
-      else if (t.kind === "arc") t.tab.select();
       else t.win.currentTab = t.tab;
     } catch (e) { return false; }
     return true;
@@ -447,20 +393,6 @@ function jxaRuntime(BROWSERS, HANG) {
     try { t.win.index = 1; t.w = 0; } catch (e) {}
     selectTab(t);
     app(t.app).activate();
-  }
-
-  // Arc's execute hangs (until timeout) on background tabs and on its own arc://
-  // pages (a new tab sits on arc://newtab until its URL commits); refuse up front.
-  function visibleGuard(t, tool) {
-    if (t.kind !== "arc") return;
-    if (!isActive(t)) throw new Error(notVisible(tool));
-    if (!t.pageOk) arcPageGuard(t, tool);
-  }
-  function arcPageGuard(t, tool) {
-    if (t.kind !== "arc") return;
-    let url = ""; try { url = t.tab.url(); } catch (e) {}
-    if (/^arc:/i.test(url)) throw new Error("tab_not_scriptable: " + tool + " can't run on the browser's own pages (new tab, settings); navigate the tab to a web page first (with raise:true, unless its window is in front)");
-    t.pageOk = true;
   }
 
   // For tools that only run page JS: a hinted Chromium handle costs no Apple
@@ -480,9 +412,7 @@ function jxaRuntime(BROWSERS, HANG) {
         return { tab: win.activeTab, idx: null, tabId: null, kind: "chrome", app: top, win, w: 0, P, shown: true, front: want };
       }
     }
-    const t = resolve(want);
-    visibleGuard(t, tool);
-    return t;
+    return resolve(want);
   }
   // A hinted Chromium handle's tab, read nothing yet: the first read or execute
   // through onTab finds it, or re-finds it once the hint misses.
@@ -523,9 +453,7 @@ function jxaRuntime(BROWSERS, HANG) {
     if (t.lazy) delete hints[h];
     if (t.kind === "safari" || (h == null && !t.front)) throw staleError(h);
     const r = resolve(h != null ? { tabId: h } : t.front);
-    visibleGuard(r, "page JS");
     t.lazy = t.winId = t.shown = t.front = null;
-    t.pageOk = false;
     Object.assign(t, r);
     try { return f(); } catch (e) {
       if (noSuchObject(e)) throw staleError(h);
@@ -540,11 +468,7 @@ function jxaRuntime(BROWSERS, HANG) {
     const w = lateWrap(js);
     let x;
     if (t.kind === "safari") x = t.pick ? pickRun(t, w) : safariJs(t, w);
-    else {
-      x = t.tab.execute({ javascript: w });
-      // Arc JSON.stringifies whatever execute returns; perch's wrappers already did.
-      if (t.kind === "arc") { try { x = JSON.parse(x); } catch (e) {} }
-    }
+    else x = t.tab.execute({ javascript: w });
     return w === js ? x : lateOut(x);
   }
 
@@ -761,9 +685,6 @@ function jxaRuntime(BROWSERS, HANG) {
   // slow load is seen at most that late, and a 15s timeout costs tens of reads.
   const NAV_FAST_MS = 1000, NAV_POLL_MAX = 0.4;
   const ERR_SETTLE_MS = 500;
-  // Provisional: how long a background Arc tab may read not loading after its url
-  // is set before a load that never started counts as failed. Not yet measured live.
-  const ARC_START_GRACE = 1500;
   // A poll's page JS answers in tens of ms, or seconds on a loaded machine; a reply
   // dropped mid-navigation costs at most this.
   const POLL_EXEC_SECS = 2;
@@ -852,7 +773,7 @@ function jxaRuntime(BROWSERS, HANG) {
       if (!moved) throw e;
     }
     const r = resolve({ tabId: handle(t.app, t.tabId) });
-    Object.assign(t, r, { lazy: null, front: null, pageOk: false });
+    Object.assign(t, r, { lazy: null, front: null });
     t.winId = t.win.id();
     return asExecute(t, js, secs, namedWindow(t));
   }
@@ -971,15 +892,15 @@ function jxaRuntime(BROWSERS, HANG) {
 
   // Window geometry plus the pid and CGWindowID that screencapture -l and CGEvent
   // routing need. Chromium and Safari answer bounds() (Chromium fails position(), and a
-  // failed read costs a full Apple Event); Arc has neither, so its frame comes
-  // from its own CG entry. AppleScript reports inner-content bounds while CG
+  // failed read costs a full Apple Event); a window whose bounds can't be read is
+  // matched to its own CG entry by title. AppleScript reports inner-content bounds while CG
   // includes the titlebar, so the closest CG entry wins, if it is close enough:
   // only y and h may differ by the titlebar and toolbar. A minimized window has no
   // entry, and the nearest one is then another window.
   function ids(t) {
     if (t.P.dupe && t.P.dupe[t.app]) throw new Error(TWINS);
     let geom = null;
-    if (t.kind !== "arc") { try { const b = t.win.bounds(); geom = { x: b.x, y: b.y, w: b.width, h: b.height }; } catch (e) {} }
+    try { const b = t.win.bounds(); geom = { x: b.x, y: b.y, w: b.width, h: b.height }; } catch (e) {}
     const cands = t.P.wins[t.app] || [];
     let best = null, tied = [];
     if (geom) {
@@ -1040,7 +961,7 @@ function jxaRuntime(BROWSERS, HANG) {
     });
   }
 
-  // Arc has no geometry verbs, so its window is matched to a CG entry by title.
+  // A window with no readable bounds is matched to a CG entry by title.
   // Both lists run front to back, so same-titled windows pair up in order, but
   // only while each of them is on screen (a minimized one has no entry). CG titles
   // are empty without the Screen Recording grant; then every window must be.
@@ -1246,7 +1167,6 @@ function jxaRuntime(BROWSERS, HANG) {
   }
   function shotClip(a) {
     const s = shotTarget(a), t = s.t, I = s.I;
-    visibleGuard(t, "screenshot");
     let trusted = false;
     try { ObjC.import("ApplicationServices"); trusted = !!$.AXIsProcessTrusted(); } catch (e) {}
     if (!trusted) return { ok: false, error: SHOT_NO_AX };
@@ -1715,7 +1635,6 @@ function jxaRuntime(BROWSERS, HANG) {
   // Resolves the target for trusted input: permission, optional foreground, ids.
   function trustedTarget(a, what, resolved) {
     const t = resolved || resolve(a.target, false, !a.raise);
-    arcPageGuard(t, what || "trusted input");
     requireAccessibility();
     if (a.raise) { focus(t); delay(0.2); t.P = procs(); }
     else if (!isActive(t)) throw new Error(what ? notVisible(what) : notVisible("a background trusted click") + ", or pass raise:true");
@@ -2289,7 +2208,6 @@ function jxaRuntime(BROWSERS, HANG) {
   // never clicks.
   function aim(T, a, tool) {
     if (!T.background) selectTab(T.t);
-    visibleGuard(T.t, tool);
     let probe;
     for (let i = 0; ; i++) {
       probe = readExec(T.t, a.probe);
@@ -2711,7 +2629,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // downloads, FedCM, passkey), which can share the shape and the host, do not.
   // So a trivial bounded execute proves it: no reply within the bound means
   // paused (true), a reply means running (false). null when there is no bounded
-  // execute (Safari, Arc, a tab without an id) or it failed outright: unproven.
+  // execute (Safari, a tab without an id) or it failed outright: unproven.
   const DIALOG_PROOF_SECS = 1;
   function pagePaused(t) {
     if (t.kind !== "chrome" || t.tabId == null) return null;
@@ -2764,7 +2682,7 @@ function jxaRuntime(BROWSERS, HANG) {
   }
 
   // A leave-page (beforeunload) prompt a Chromium-family browser draws as a sheet
-  // on the browser window itself (Arc), outside the page's JS dialogs. It holds
+  // on the browser window itself, outside the page's JS dialogs. It holds
   // the tab while open. Read by structure, never by localized title: the one
   // AXSheet child of the target's AX window (by CGWindowID, else frame), holding
   // exactly two plain buttons, some static text, and nothing but groups and
@@ -2929,7 +2847,7 @@ function jxaRuntime(BROWSERS, HANG) {
     return found;
   }
   // The panel's default or cancel button: its AXDefaultButton/AXCancelButton, else
-  // (Arc's sheet has neither) the button identified OKButton/CancelButton in it.
+  // (a sheet with neither) the button identified OKButton/CancelButton in it.
   function panelButton(ax, panel, name, id) {
     const b = ax.attr(panel, name);
     if (b) return b;
@@ -3027,93 +2945,45 @@ function jxaRuntime(BROWSERS, HANG) {
     if (k === "title") return kind === "safari" ? W.tabs.name() : W.tabs.title();
     if (k === "id") return W.tabs.id();
     if (k === "wid") return W.id();
-    if (k === "loc") return W.tabs.location();
-    if (k === "side") return W.activeSpace.tabs.id();
-    return kind === "chrome" ? W.activeTabIndex() : kind === "safari" ? W.currentTab.index() : W.activeTab.id();
+    return kind === "chrome" ? W.activeTabIndex() : W.currentTab.index();
   }
 
   // What counting a browser's matches takes: the lists its filters look at (urls
-  // when there is none), plus Arc's tab ids, since its windows share tabs.
+  // when there is none).
   function countNeeds(kind, a) {
     const need = [];
-    if (a.urlContains || !(a.titleContains || kind === "arc")) need.push("url");
+    if (a.urlContains || !a.titleContains) need.push("url");
     if (a.titleContains) need.push("title");
-    if (kind === "arc") need.push("id");
     return need;
   }
 
   // How many of a browser's tabs match, from the reads in `r`, for one past
   // list_tabs' limit. null when the lists don't line up; the caller lists it instead.
   function countTabs(kind, a, r, need) {
-    const base = r[need[0]], ids = kind === "arc" ? r.id : null, seen = {};
+    const base = r[need[0]];
     const off = function (l) { return !Array.isArray(l) || l.length !== base.length || l.some(function (x, w) { return !Array.isArray(x) || !Array.isArray(base[w]) || x.length !== base[w].length; }); };
     if (!Array.isArray(base) || need.some(function (k) { return off(r[k]); })) return null;
     let n = 0;
     base.forEach(function (win, w) {
       win.forEach(function (_, i) {
-        if (ids) { if (seen[ids[w][i]]) return; seen[ids[w][i]] = true; }
         if (matches(a, r.url && r.url[w][i], r.title && r.title[w][i])) n++;
       });
     });
     return n;
   }
 
-  // Matching rows a browser is sure to list, from its first read alone: exact
-  // for Chromium and Safari; for Arc, its distinct ids or the most matches in any
-  // one window (a window's tabs are distinct). 0 while a second filter is unread.
+  // Matching rows a browser is sure to list, from its first read alone. 0 while
+  // a second filter is unread.
   function surely(kind, a, list, key) {
     if (a.urlContains && a.titleContains) return 0;
-    const q = key === "url" ? a.urlContains : key === "title" ? a.titleContains : null, seen = {};
+    const q = key === "url" ? a.urlContains : key === "title" ? a.titleContains : null;
     let n = 0;
     (list || []).forEach(function (win) {
       if (!Array.isArray(win)) return;
       const hit = win.filter(function (v) { return !q || String(v || "").toLowerCase().indexOf(String(q).toLowerCase()) >= 0; });
-      if (kind !== "arc") n += hit.length;
-      else if (key === "id") hit.forEach(function (id) { if (!seen[id]) { seen[id] = true; n++; } });
-      else n = Math.max(n, hit.length);
+      n += hit.length;
     });
     return n;
-  }
-
-  // Reads each Arc window on its own; a window sharing an earlier one's tabs
-  // reuses its reads. Yields after each Apple Event; returns the windows.
-  function* arcWindows(ap) {
-    const wins = [], seen = {};
-    let n = 0;
-    try { n = ap.windows.length; } catch (e) {}
-    yield;
-    for (let w = 0; w < n; w++) {
-      const at = yield* pinWindow(ap, w, seen);
-      if (!at) continue;
-      const win = at.win;
-      // A window whose tabs change between its reads is read once more, then left out.
-      let ids = null, loc = null, side = [], act = null, urls = null, titles = null, off = true;
-      for (let t = 0; t < 2 && off; t++) {
-        ids = null; loc = null; side = []; act = null; urls = null; titles = null;
-        try { ids = win.tabs.id(); } catch (e) {}
-        yield;
-        if (!ids) break;
-        try { loc = win.tabs.location(); } catch (e) {}
-        yield;
-        try { side = win.activeSpace.tabs.id(); } catch (e) {}
-        yield;
-        try { act = win.activeTab.id(); } catch (e) {}
-        yield;
-        const same = wins.filter(function (x) { return x.o.ids.join() === ids.join(); })[0];
-        if (same) { urls = same.urls; titles = same.titles; }
-        else {
-          try { urls = win.tabs.url(); } catch (e) {}
-          yield;
-          if (!urls) break;
-          try { titles = win.tabs.title(); } catch (e) {}
-          yield;
-        }
-        off = !aligned(ids, [urls, titles, loc]);
-      }
-      if (!ids || !urls || off) continue;
-      wins.push({ o: arcSort(ids, loc || [], side), act: act, urls: urls, titles: titles || [], w: w });
-    }
-    return wins;
   }
 
   // Whether every list read is as long as `base`; null is a read that failed,
@@ -3134,26 +3004,6 @@ function jxaRuntime(BROWSERS, HANG) {
     if (seen[id]) return null;
     seen[id] = true;
     return { id: id, win: ap.windows.byId(id) };
-  }
-
-  // One row per Arc tab, in sidebar order. Windows on one space share their tabs,
-  // so a shared tab is listed once, under the frontmost window showing it.
-  function arcRows(name, wins, out) {
-    const owner = {};
-    wins.forEach(function (x) { if (x.act != null && !owner[x.act]) { owner[x.act] = x; hint(name, x.act, x.w); } });
-    const done = {};
-    wins.forEach(function (x) {
-      x.o.order.forEach(function (i) {
-        const tabId = x.o.ids[i];
-        if (done[tabId]) return;
-        done[tabId] = true;
-        const row = { app: name, tabId: handle(name, tabId), url: x.urls[i] || "", title: x.titles[i] || "" };
-        if (x.o.loc[i] === "pinned") row.pinned = true;
-        else if (x.o.loc[i] === "topApp") row.favorite = true;
-        if (owner[tabId]) row.active = true;
-        out.push(row);
-      });
-    });
   }
 
   // Chromium and Safari rows from the bulk reads; false (nothing pushed) when
@@ -3234,14 +3084,13 @@ function jxaRuntime(BROWSERS, HANG) {
 
   // One browser's part of list_tabs, into its slot `s`: rows, or only the count
   // `s.more` once past() says earlier browsers fill the limit. Every window is
-  // read at once, four events on Chromium and Safari and six on Arc (window ids
-  // only for Safari handles and Chromium tabs without an id). What the filters
+  // read at once, four events (window ids only for Safari handles and Chromium tabs without an id). What the filters
   // look at is read first, so a browser none of whose tabs can match stops at
   // one event, and a count reuses what listing already read. `s.sure` is how
   // many matching rows the slot is sure to hold. Yields after each Apple Event.
   function* lister(ap, name, kind, a, s, past) {
     const r = {}, need = countNeeds(kind, a);
-    const rest = kind === "arc" ? ["url", "title", "id", "loc", "side", "act"] : kind === "chrome" ? ["url", "title", "id", "wid", "act"] : ["url", "title", "wid", "act"];
+    const rest = kind === "chrome" ? ["url", "title", "id", "wid", "act"] : ["url", "title", "wid", "act"];
     const order = need.concat(rest.filter(function (k) { return need.indexOf(k) < 0; }));
     const idless = function (x) { return !Array.isArray(x) || x.some(function (v) { return v == null; }); };
     let counts = true, bulk = true;
@@ -3259,21 +3108,7 @@ function jxaRuntime(BROWSERS, HANG) {
       if (bulk && j === 0) s.sure = surely(kind, a, r[k], k);
     }
     if (!bulk) yield;
-    if (kind === "arc") {
-      let wins = null;
-      if (bulk) {
-        try {
-          // Every read covers the same windows, or a window opened or closed between them.
-          if (["url", "title", "loc", "side", "act"].some(function (k) { return !Array.isArray(r[k]) || r[k].length !== r.id.length; })) throw new Error("misaligned");
-          wins = r.id.map(function (x, w) {
-            const off = function (l) { return l != null && (!Array.isArray(l) || l.length !== x.length); };
-            if (!Array.isArray(x) || !Array.isArray(r.url[w]) || r.url[w].length !== x.length || off(r.title[w]) || off(r.loc[w])) throw new Error("misaligned");
-            return { o: arcSort(x, r.loc[w] || [], r.side[w] || []), act: r.act[w], urls: r.url[w], titles: r.title[w] || [], w: w };
-          });
-        } catch (e) { wins = null; }
-      }
-      arcRows(name, wins || (yield* arcWindows(ap)), s.rows);
-    } else if (!bulk || !bulkRows(name, kind, r, s.rows)) {
+    if (!bulk || !bulkRows(name, kind, r, s.rows)) {
       yield* walkWindows(ap, name, kind, s.rows);
     }
     s.sure = s.rows.filter(function (row) { return matches(a, row.url, row.title); }).length;
@@ -3332,7 +3167,6 @@ function jxaRuntime(BROWSERS, HANG) {
     } catch (e) { return true; }
   }
   function loftWindow(a, name, kind, ap, P, away) {
-    if (kind === "arc") throw new Error("no_browser: " + name + " can't place a window, so it can't open one on the loft; use another browser");
     const R = loftRect(a.loft), B = { x: R.x, y: R.y, width: R.w, height: R.h };
     const own = ownedIds(name) || [];
     let before = [];
@@ -3458,14 +3292,13 @@ function jxaRuntime(BROWSERS, HANG) {
       if (q) v = q.v;
       else {
         t = resolve(a.target);
-        visibleGuard(t, a.tool || "eval_js");
         v = exec(t, a.js);
       }
       if (!a.reread) return v;
       let o = null;
       try { o = JSON.parse(String(v)); } catch (e) {}
       if (!o || typeof o !== "object" || o.fr == null) return v;
-      // Arc and Safari (and a Chromium app with a second instance running) have
+      // Safari (and a Chromium app with a second instance running) have
       // no bounded page call, and an unbounded re-read behind a navigating change
       // handler waits out the 2-minute default: none is sent there ({unbounded}).
       const js = a.reread.split(FR_TOK).join(JSON.stringify(o.fr));
@@ -3577,9 +3410,8 @@ function jxaRuntime(BROWSERS, HANG) {
       // left, so one unanswered execute can't carry navigate past its timeout.
       const secsLeft = function (cap) { return Math.max(0.1, Math.min(cap, (deadline - Date.now()) / 1000)); };
       const run = function (js) { return execWithin(t, js, secsLeft(NAV_EXEC_SECS)); };
-      let canEval = t.kind !== "arc" || isActive(t);
-      // Reads of the tab. A closed Chromium tab is stale_tab; Arc's are left as they
-      // fail, since a new Arc tab's url() fails for a while. `read` makes any other
+      let canEval = true;
+      // Reads of the tab. A closed Chromium tab is stale_tab. `read` makes any other
       // failure unknown (null).
       const tabRead = function (f) { return t.kind === "chrome" ? onTab(t, f) : f(); };
       const read = function (f) { try { return tabRead(f); } catch (e) { if (isStale(e)) throw e; return null; } };
@@ -3600,12 +3432,9 @@ function jxaRuntime(BROWSERS, HANG) {
         }
       }
       const fromPage = /^(https?:\/\/|about:blank$)/i.test(a.url) || (/^file:/i.test(a.url) && preUrl != null && /^file:/i.test(preUrl));
-      // Arc's execute hangs on its own arc: pages, so no page JS runs on one: none
-      // before the tab has left it (an unreadable url counts), none when going to one.
-      const arcPage = t.kind === "arc" && canEval && (preUrl == null || /^arc:/i.test(preUrl) || /^arc:/i.test(a.url));
-      // Chromium runs no page JS on its own pages either (new tab, settings).
+      // Chromium runs no page JS on its own pages (new tab, settings).
       const ownPage = t.kind === "chrome" && canEval && preUrl != null && BROWSER_PAGE.test(preUrl);
-      if (arcPage || ownPage) canEval = false;
+      if (ownPage) canEval = false;
       // Setting the url raises a Chromium window (Safari's did not, live), so without
       // raise:true it is set only when that window is already the front one.
       // `now`: re-read the front window, since the page's retries can outlast the
@@ -3625,7 +3454,7 @@ function jxaRuntime(BROWSERS, HANG) {
         return new Error(code + ": " + why + "; loading it from outside the page would bring the browser to the front: pass raise:true to allow that, or activate_tab first");
       };
       if (ownPage && !mayRaise()) throw refuse("tab_not_scriptable", "navigate can't run page JS on the browser's own pages (new tab, settings)");
-      if (!canEval && !mayRaise()) throw refuse("tab_not_visible", arcPage ? "navigate can't run page JS on the browser's own pages or load them from a page" : "navigate can't run page JS in a tab its window doesn't show");
+      if (!canEval && !mayRaise()) throw refuse("tab_not_visible", "navigate can't run page JS in a tab its window doesn't show");
       if (canEval && !fromPage && !mayRaise()) throw refuse("tab_not_visible", "a page can only load an absolute http(s) URL, about:blank, or (from a file:// page) another file:// URL itself");
       const q = JSON.stringify(a.url), tok = JSON.stringify(token);
       // On a retry, a document without the stamp is the one the lost call's load
@@ -3708,10 +3537,6 @@ function jxaRuntime(BROWSERS, HANG) {
         }
         throw refuse("timeout", HANG.noAnswer + ", so the load may or may not have started; check the tab's url before retrying");
       }
-      // A raised background Arc tab runs no page JS (execute hangs there), so its load
-      // is followed through its url and loading properties alone.
-      const arcBehind = t.kind === "arc" && !canEval && !arcPage;
-      if (arcBehind) preUrl = read(function () { return String(t.tab.url()); });
       // Setting the url raises the window and reorders the list, so the bounded
       // checks after it name the window by id.
       if (!viaPage) {
@@ -3719,53 +3544,13 @@ function jxaRuntime(BROWSERS, HANG) {
         onTab(t, function () { t.tab.url = a.url; });
       }
       if (/^same/.test(r || "")) return result(true);
-      // Until the url commits the tab still reads arc:. Arc can drop a url set while
-      // its new-tab page is loading, so it is set once more after a second.
-      const leftArcPage = function () {
-        if (/^arc:/i.test(a.url)) return false;
-        for (let i = 0; Date.now() < deadline; i++) {
-          const u = read(function () { return t.tab.url(); });
-          if (u != null && !/^arc:/i.test(u)) return true;
-          if (i === 20) { try { t.tab.url = a.url; } catch (e) {} }
-          delay(0.05);
-        }
-        return false;
-      };
       const failed = function () { return Object.assign(result(true), { loadFailed: true }); };
       // The tab shows another url while the old document still answers, so the load
       // never committed. `after`: the time spent, when that is before the deadline.
       const notCommitted = function (u) { return Object.assign(result(false), { notCommitted: String(u) }, Date.now() < deadline ? { after: Date.now() - deadline + a.timeout } : {}); };
       // Loading read settled twice in a row, 300ms or more after t0.
       const idler = function (t0) { let n = 0; return function (busy) { if (Date.now() - t0 > 300 && busy != null) n = busy ? 0 : n + 1; return n >= 2; }; };
-      const checkable = arcPage ? leftArcPage() : ownPage;
-      if (arcPage && !checkable && !/^arc:/i.test(a.url)) {
-        const u = read(function () { return String(t.tab.url()); });
-        return u != null && !/^arc:/i.test(u) ? result(false, u) : result(false, null, u || "arc://newtab");
-      }
-      if (arcBehind && preUrl != null && !/^arc:/i.test(a.url)) {
-        const t0 = Date.now();
-        const url = function () { return read(function () { return String(t.tab.url()); }); };
-        // Arc can read loading false for a while after the set before its load
-        // starts, and shows the new url before it commits, so settled idle counts
-        // (as committed on a moved url, as stayed on an unmoved one) only once
-        // loading was seen, or after ARC_START_GRACE.
-        const settled = idler(t0);
-        let lastBusy = null, sawBusy = false;
-        while (Date.now() < deadline) {
-          const busy = read(function () { return t.tab.loading(); });
-          if (busy != null) { lastBusy = busy; if (busy) sawBusy = true; }
-          if (settled(busy) && (sawBusy || Date.now() - t0 > ARC_START_GRACE)) {
-            const u = url();
-            if (u != null) return u !== preUrl ? result(true, u) : result(false, null, preUrl);
-          }
-          delay(0.05);
-        }
-        // Chromium shows a pending url while the old document still answers, so a
-        // moved url counts as committed only when loading last read settled.
-        const u = url();
-        if (u == null) return result(false);
-        return u !== preUrl && lastBusy === false ? result(false, u) : notCommitted(u);
-      }
+      const checkable = ownPage;
       if (!canEval && !checkable) return result(false);
       // A failed load commits the browser's error page: chrome-error://chromewebdata/,
       // or a safari-resource: document.
@@ -3857,15 +3642,13 @@ function jxaRuntime(BROWSERS, HANG) {
       let ap = app(name);
       if (!ap.running()) throw new Error("no_browser: " + name + " must already be running (new_tab never launches it)");
       if (a.loft) {
-        // The job goes on without the user: a browser that can't place the window
-        // (Arc), or that would come to the front making it (Chromium, no grant),
-        // hands it to Safari, which makes one in the background. Node starts Safari
+        // The job goes on without the user: a browser that would come to the front
+        // making the window (Chromium, no grant) hands it to Safari, which makes one in the background. Node starts Safari
         // first when it isn't running.
         // With the user away, nobody sees Chromium come to the front, so it keeps
         // the job and the user's sign-ins.
-        const away = a.loft.noFocus && kind !== "safari" && kind !== "arc" && userAway();
-        const why = kind === "arc" ? name + " can't place a window on the loft"
-          : a.loft.noFocus && kind !== "safari" && !away ? name + " would have come to the front, and the user hasn't allowed focus" : null;
+        const away = a.loft.noFocus && kind !== "safari" && userAway();
+        const why = a.loft.noFocus && kind !== "safari" && !away ? name + " would have come to the front, and the user hasn't allowed focus" : null;
         // A hidden app's windows don't paint, the loft's included.
         const hidden = function (n) {
           try { appKit(); const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(BUNDLE[n]); for (let i = 0; i < Number(l.count); i++) if (l.objectAtIndex(i).isHidden) return true; } catch (e) {}
@@ -3898,56 +3681,31 @@ function jxaRuntime(BROWSERS, HANG) {
       for (let i = 0; i < count && at < 0; i++) if (!(mins && mins[i]) && !(wids && own.indexOf(wids[i]) >= 0)) at = i;
       if (at < 0 && wids && (!mins || mins.indexOf(false) >= 0)) throw new Error("no_browser: " + name + "'s only windows are perch's own on the loft, and new_tab never makes one in the user's place; use new_tab {url, loft:true}");
       if (at < 0) throw new Error("no_browser: every " + name + " window is minimized, and new_tab never restores one; ask the user to restore one");
-      let win, newId = null, shown = null;
-      if (kind === "chrome" || kind === "arc") {
+      let win, newId = null;
+      if (kind === "chrome") {
         win = ap.windows[at];
         let prev = null;
-        try { prev = kind === "chrome" ? win.activeTabIndex() : win.activeTab.id(); } catch (e) {}
+        try { prev = win.activeTabIndex(); } catch (e) {}
         let beforeIds = null;
         try { beforeIds = win.tabs.id(); } catch (e) {}
-        // Arc's `make new tab` rejects about: and data: URLs but accepts them set
-        // afterwards, so such tabs start on its own new-tab page.
-        const later = kind === "arc" && /^(about|data):/i.test(a.url);
         // A url set from outside the page raises a Chromium window; a page-started load
         // does not. So Chromium's tab starts on about:blank and its page loads an
         // http(s) url (about:blank can't load a file: one).
-        const viaPage = kind === "chrome" && /^https?:\/\//i.test(a.url);
-        const tab = ap.Tab({ url: later ? "arc://newtab" : viaPage ? "about:blank" : a.url });
+        const viaPage = /^https?:\/\//i.test(a.url);
+        const tab = ap.Tab({ url: viaPage ? "about:blank" : a.url });
         win.tabs.push(tab);
         // Push appends, so the index still names the tab shown before. Selecting it back
         // happens only under the user's focus grant (new_tab doesn't run without one),
         // and it gives the user back the tab they were working in, which the made tab
         // took over: it serves them, not perch's own tidiness (GOALS.md goal 1).
-        if (kind === "chrome" && prev != null) {
+        if (prev != null) {
           try { if (win.activeTabIndex() !== prev) win.activeTabIndex = prev; } catch (e) {}
         }
         try { newId = tab.id(); } catch (e) {}
         if (newId == null && beforeIds) {
           try { newId = win.tabs.id().find(function (id) { return beforeIds.indexOf(id) < 0; }); } catch (e) {}
         }
-        // Arc can accept `make new tab` and silently make nothing.
         if (newId == null) throw new Error("no_browser: " + name + " made no tab perch could find for " + a.url + "; retry, or use another browser");
-        if (later) {
-          const nt = win.tabs.byId(newId);
-          nt.url = a.url;
-          // Until the URL commits the tab still shows arc://newtab, where page JS hangs.
-          // Arc sometimes drops a URL set while its new-tab page is still loading, so
-          // the URL is set again once after a second.
-          for (let i = 0; i < 100; i++) {
-            // A read that throws means the tab isn't ready yet, not that it committed.
-            let u = null; try { u = nt.url(); } catch (e) {}
-            if (u != null && !/^arc:/i.test(u)) break;
-            if (i === 20) { try { nt.url = a.url; } catch (e) {} }
-            delay(0.05);
-          }
-        }
-        if (kind === "arc") {
-          try {
-            const cur = win.activeTab.id();
-            if (prev != null && cur !== prev) win.tabs.byId(prev).select();
-            shown = prev != null ? prev === newId : cur === newId;
-          } catch (e) {}
-        }
         if (viaPage) {
           const nt = win.tabs.byId(newId);
           const t = { app: name, kind: kind, tabId: newId, win: win, tab: nt };
@@ -3982,14 +3740,11 @@ function jxaRuntime(BROWSERS, HANG) {
           counted(tabId, urls, i);
         } else if (newId != null) {
           tabId = handle(name, newId);
-          // Arc's new tab is put behind the one shown, so it has no window to hint.
-          if (kind === "chrome") hint(name, newId, at);
+          hint(name, newId, at);
         }
       } catch (e) {}
       // __pid: the browser process, which a claim on the tab records (Node strips it).
       const out = { app: name, tabId, __pid: P.pid[name] != null ? P.pid[name] : regularPid(name) };
-      // Page tools here run only in the tab a window shows (see visibleGuard).
-      if (shown === false) { out.shown = false; out.note = NEW_TAB_UNSHOWN; }
       if (P.front !== name && procs().front === name) out.warning = "creating the tab brought the browser to the front";
       return out;
     },
@@ -3998,12 +3753,12 @@ function jxaRuntime(BROWSERS, HANG) {
       return true;
     },
     // Only by explicit handle: a missing target would resolve to the user's active tab.
-    // Closing a window's last tab closes the window; Arc counts the space's tabs.
+    // Closing a window's last tab closes the window.
     closeTab(a) {
       if (!a.target || !a.target.tabId) throw new Error("close_tab requires `tabId`");
       const t = resolve(a.target, true);
       let n = 2;
-      try { n = t.kind === "arc" ? t.win.activeSpace.tabs.id().length : t.win.tabs.length; } catch (e) {}
+      try { n = t.win.tabs.length; } catch (e) {}
       // A sweep's close (a.guard) goes only on proof the tab is as perch left it: the same
       // browser process, not shown in its window, on the URL perch saw, not the last tab.
       if (a.guard) {
@@ -4165,7 +3920,7 @@ function jxaRuntime(BROWSERS, HANG) {
       let t = null, v;
       const q = quickExec(a.target, a.click, at);
       if (q) v = q.v;
-      else { t = resolve(a.target); visibleGuard(t, "click"); v = exec(t, a.click); }
+      else { t = resolve(a.target); v = exec(t, a.click); }
       let r = null;
       try { r = JSON.parse(String(v)); } catch (e) {}
       if (!r || !r.blank) return v;
@@ -4229,7 +3984,6 @@ function jxaRuntime(BROWSERS, HANG) {
     // run leaves the page rows and says why.
     snapshotFrames(a) {
       const t = resolve(a.target);
-      visibleGuard(t, "accessibility_snapshot");
       const page = exec(t, a.js);
       const out = { page: page, tabId: handleOf(t) };
       let vp;
@@ -4262,7 +4016,6 @@ function jxaRuntime(BROWSERS, HANG) {
       // Before trustedTarget: raise:true takes the foreground there, and a refused click must not have taken it.
       if (w.handoff) return refuse;
       const T = trustedTarget(a, undefined, t);
-      visibleGuard(T.t, "click");
       const vp = readExec(T.t, a.probe);
       if (!vp || String(vp.url).split("#")[0] !== String(want.url).split("#")[0]) return miss;
       const row = frameWalk(T.I, vp).rows.filter(function (r) { return r.url === w.url && r.up.join("\n") === (w.up || []).join("\n") && r.role === w.role && r.name === w.name && r.ord === w.ord; })[0];
@@ -6448,7 +6201,7 @@ const NAV_TIMEOUT = 15000;
 // gets a hint, never a guess at what was meant: http for a local host, which
 // rarely serves https.
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$|\.(localhost|test)$/i;
-const NOT_HOST = /^(javascript|data|vbscript|mailto|tel|blob|ws|wss|chrome|arc|edge|about|view-source|file|https?)$/i;
+const NOT_HOST = /^(javascript|data|vbscript|mailto|tel|blob|ws|wss|chrome|edge|about|view-source|file|https?)$/i;
 function checkUrl(tool, url) {
   const bad = (got) => new Error(`bad_url: ${tool} takes an absolute http(s) or file URL, or about:blank; got ${got}`);
   if (typeof url !== "string") throw bad(`a ${typeof url}`);
@@ -6488,7 +6241,7 @@ async function navigate(url, target, raise) {
   }
   // waited:false: the timeout ran out after the new document committed but before
   // it finished loading, with no check ever answered, or on a tab that can't be
-  // checked (an arc: url, an Arc tab whose url can't be read yet).
+  // checked (the browser's own pages).
   const committed = r && r.href != null ? r.href : url;
   if (r && r.handoff && isRoomTab(target?.tabId)) {
     const room = ROOM_HANDLE.exec(target.tabId)[1];
@@ -6699,7 +6452,7 @@ async function loftTab(url, app, from, label, onLoft) {
       const m = /^no_browser: needs Safari started: (.*)$/.exec(e.message);
       if (!m) throw e;
       try { await loft.safari.launch(); launched = true; } catch (le) {
-        throw new Error(/can't place a window/.test(m[1]) ? `no_browser: ${m[1].split(" can't")[0]} can't place a window, so it can't open one on the loft; use another browser` : `no_browser: ${m[1].split(" would")[0]} would come to the front without the user's focus grant, and Safari, which wouldn't, could not be started (${le.message})`);
+        throw new Error(`no_browser: ${m[1].split(" would")[0]} would come to the front without the user's focus grant, and Safari, which wouldn't, could not be started (${le.message})`);
       }
       r = await rt("newTab", req);
     }

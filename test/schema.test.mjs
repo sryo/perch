@@ -94,7 +94,7 @@ test("composeEvalScript: no ref is byte-identical; a ref splices only its and it
 });
 
 test("shapeTabs: always {tabs,total}; filters are case-insensitive; default limit 20", () => {
-  const rows = Array.from({ length: 60 }, (_, i) => ({ app: "Arc", windowId: 1, tabIndex: i, url: `https://Site${i}.test`, title: `T${i}` }));
+  const rows = Array.from({ length: 60 }, (_, i) => ({ app: "Google Chrome", windowId: 1, tabIndex: i, url: `https://Site${i}.test`, title: `T${i}` }));
   const all = shapeTabs(rows, {});
   assert.equal(all.tabs.length, 20);
   assert.equal(all.total, 60);

@@ -17,7 +17,6 @@ const QUEUE_JS = `
 
 const BROWSERS = {
   chrome: { name: "Google Chrome", kind: "chrome", windows: [{ id: 1, active: 0, tabs: [{ url: "https://a.test/", id: "x" }] }] },
-  arc: { name: "Arc", kind: "arc", windows: [{ id: "W1", active: 0, tabs: [{ url: "https://a.test/", id: "x" }] }] },
   safari: { name: "Safari", kind: "safari", windows: [{ id: 1, active: 0, tabs: [{ url: "https://a.test/", id: "x" }] }] },
 };
 
@@ -52,7 +51,7 @@ const ZIP_CLEARS = `const z = document.getElementById('zip');
   window.clicks = 0; document.getElementById('go').addEventListener('click', () => { window.clicks++; });`;
 const ZIP_LATE = { el: `textbox "Zip"`, error: "was cleared after it was filled; the page reverted the write; retry with fill {trusted:true}" };
 
-for (const browser of ["chrome", "arc", "safari"]) {
+for (const browser of ["chrome", "safari"]) {
   test(`${browser}: a fill the page undoes a task later answers ok, and the next page call reports it once as late`, async () => {
     const { dom } = onPage(ZIP, ZIP_CLEARS, browser);
     const f = await call("fill", { label_pattern: "zip", text: "2000" });
@@ -272,10 +271,10 @@ test("navigate and wait carry the check too", async () => {
   }
 });
 
-// A batch keeps its own re-read where one is bounded (Chrome). On Arc and
-// Safari none can run, so the batch's record waits for the next call's check,
-// as a single fill's does; the fields carry no note.
-for (const browser of ["arc", "safari"]) {
+// A batch keeps its own re-read where one is bounded (Chrome). On Safari none
+// can run, so the batch's record waits for the next call's check, as a single
+// fill's does; the fields carry no note.
+for (const browser of ["safari"]) {
   test(`${browser}: a fill {fields} field the page undoes later is late on the next call, with no note on the batch`, async () => {
     onPage(ZIP, ZIP_CLEARS, browser);
     const f = await call("fill", { fields: [{ label_pattern: "zip", text: "2000" }, { label_pattern: "city", text: "Rosario" }] });
@@ -389,7 +388,7 @@ test("fill: a radio whose aria-checked moves a frame or a timer later is checked
 });
 
 test("fill {fields}: a radio that never takes the click stays refused", async () => {
-  for (const browser of ["chrome", "arc", "safari"]) {
+  for (const browser of ["chrome", "safari"]) {
     const { dom } = onPage(WK_RADIO, WK_RADIO_JS(0), browser);
     const f = await call("fill", { fields: [{ selector: "#yd", checked: true }, { label_pattern: "^name", text: "Ada" }] });
     assert.equal(f.o.ok, false, browser);

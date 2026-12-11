@@ -9,7 +9,6 @@ import { makeWorld } from "./fakes/jxa-world.mjs";
 import { page } from "./helpers/page.mjs";
 
 const chrome = (windows) => ({ name: "Google Chrome", kind: "chrome", windows });
-const arc = (windows) => ({ name: "Arc", kind: "arc", windows });
 const safari = (windows) => ({ name: "Safari", kind: "safari", windows });
 const tabs = (n, p = "t") => Array.from({ length: n }, (_, i) => ({ url: `https://${p}${i}.test/`, title: `${p}${i}`, id: `${p}${i}` }));
 
@@ -134,7 +133,6 @@ test("wait {quiet} on a tab that closes mid-wait is stale_tab", async () => {
 test("eval_js awaitPromise on a tab that closes after the kick is stale_tab, in every browser", async () => {
   for (const [spec, app, id] of [
     [chrome([{ id: 1, active: 1, tabs: tabs(2, "c") }]), "Google Chrome", "c1"],
-    [arc([{ id: "W1", active: 1, tabs: tabs(2, "a") }]), "Arc", "a1"],
     [safari([{ id: 3, active: 1, tabs: tabs(2, "s") }]), "Safari", null],
   ]) {
     install({ browsers: [spec], cg: [{ owner: app }] });

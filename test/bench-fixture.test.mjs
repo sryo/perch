@@ -49,7 +49,7 @@ test("pickScratch prefers a shown about:blank tab, frontmost browser first", () 
     row({ tabId: "a", url: "https://example.test/", active: true }),
     row({ tabId: "b" }),
     row({ tabId: "c", active: true }),
-    row({ tabId: "d", app: "Arc", active: true }),
+    row({ tabId: "d", app: "Google Chrome", active: true }),
   ];
   assert.equal(pickScratch(tabs, {}).tabId, "c");
   assert.equal(pickScratch(tabs.filter((t) => t.tabId !== "c"), {}).tabId, "d");

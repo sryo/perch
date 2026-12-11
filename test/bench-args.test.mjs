@@ -32,8 +32,8 @@ test("npm run bench keeps the Canary default", () => {
 });
 
 test("a later flag overrides the npm script's default", () => {
-  const args = parseArgs(["--app", "canary", "--app", "arc", "--runs", "5", "--runs", "3", "--navigate"]);
-  assert.equal(args.app, "arc");
+  const args = parseArgs(["--app", "canary", "--app", "chrome", "--runs", "5", "--runs", "3", "--navigate"]);
+  assert.equal(args.app, "chrome");
   assert.equal(args.runs, 3);
   assert.equal(args.navigate, true);
 });

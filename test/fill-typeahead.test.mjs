@@ -893,11 +893,10 @@ for (const [name, html, args, check] of [
   });
 }
 
-// Arc and Safari have no bounded page call; a single fill or select sends no
+// Safari has no bounded page call; a single fill or select sends no
 // re-read of its own (the next call's check reads it), so a navigating change
 // handler never leaves one waiting.
 for (const [name, browser] of [
-  ["Arc", { name: "Arc", kind: "arc", windows: [{ id: "W1", active: 0, tabs: [{ url: "https://a.test/", id: "x" }] }] }],
   ["Safari", { name: "Safari", kind: "safari", windows: [{ id: 1, active: 0, tabs: [{ url: "https://a.test/", id: "x" }] }] }],
 ]) {
   test(`${name}: fill and select answer from the write alone, with no note`, async () => {

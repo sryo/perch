@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Live smoke test: boots server.js over stdio and exercises the real bridge.
 // Browser-dependent checks SKIP when no browser runs. `--app <name>` picks the
-// browser (loosely matched, e.g. arc, safari, canary); otherwise perch picks.
+// browser (loosely matched, e.g. safari, canary); otherwise perch picks.
 // Page-mutating checks run on an existing scratch about:blank tab. The default
 // never creates, closes or activates a tab; --with-tab-creation opts into that
 // (a created tab is closed afterwards) and may focus the browser. Non-zero exit

@@ -101,18 +101,18 @@ test("--uninstall removes only the entries pointing at this perch", mac, (t) => 
 test("--check reports each permission, opens the pane in the background and fails without installing", mac, (t) => {
   const w = world(t);
   const r = w.run(["--check"], {
-    FAKE_RUNNING: JSON.stringify(["com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser", "com.example.other"]),
+    FAKE_RUNNING: JSON.stringify(["com.google.Chrome", "com.apple.Safari", "com.brave.Browser", "com.example.other"]),
     FAKE_TCC: '{"ax":false,"sr":true}',
     FAKE_PROBE: JSON.stringify({
       "Google Chrome": { auto: "ok", js: "err", msg: "Error: Executing JavaScript through AppleScript is turned off." },
       Safari: { auto: "fail", msg: "Error: Not authorized to send Apple events to Safari. (-1743)" },
-      Arc: { auto: "ok", js: "none" },
+      "Brave Browser": { auto: "ok", js: "none" },
     }),
   });
   assert.equal(r.status, 1, r.out);
   assert.ok(r.out.includes(ERR.jsOff), r.out);
   assert.ok(r.out.includes(ERR.automation), r.out);
-  assert.match(r.out, /Arc[^\n]*no open web page/);
+  assert.match(r.out, /Brave Browser[^\n]*no open web page/);
   assert.match(r.out, /FAIL\s+Accessibility/);
   assert.match(r.out, /ok\s+Screen Recording/);
   const opens = w.calls().split("\n").filter((l) => l.startsWith("open "));

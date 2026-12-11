@@ -2,7 +2,7 @@
 
 # perch
 
-perch lets your AI agent use the browser you already have open on your Mac, while you keep working in it. Chrome, Arc and the other Chrome-family browsers, and Safari, with no extension and no debug flags. It never takes your screen without asking.
+perch lets your AI agent use the browser you already have open on your Mac, while you keep working in it. Chrome and the other Chrome-family browsers, and Safari, with no extension and no debug flags. It never takes your screen without asking.
 
 ## Install
 

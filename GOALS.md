@@ -37,7 +37,7 @@ When two goals conflict, the higher one wins.
 4. **Small context footprint.** Short tool schemas, compact results, and large
    payloads (files, long text) read from disk instead of passed as arguments.
 5. **Fast per call.** Latency is Apple Events per call; spend as few as possible.
-6. **Any macOS browser, one API.** Chrome family, Arc, Safari. Clients never
+6. **Any macOS browser, one API.** Chrome family, Safari. Clients never
    branch on browser; real gaps surface as neutral error codes.
 
 ## How we know

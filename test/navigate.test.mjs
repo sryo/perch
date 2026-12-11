@@ -269,13 +269,6 @@ test("navigate on Chrome: a file: url from an http page behind another app still
   assert.equal(world.counts["tab.execute"] || 0, 0);
 });
 
-test("navigate on Arc: a background tab with its window already in front has its url set without raise:true", () => {
-  install({ ...arcFixture(), cg: [{ owner: "Arc" }] });
-  const r = arcNavigate(1);
-  assert.equal(r.warning, RAISE);
-  assert.deepEqual(paths(), [["navigate", "Arc", "https://next.test/"]]);
-});
-
 test("navigate on Chrome: the browser in front is not enough when the tab's window is behind another of its windows", () => {
   install({
     browsers: [chrome([{ id: 1, active: 0, tabs: [{ url: "https://front.test/", id: 5 }] }, { id: 2, active: 0, tabs: [{ url: "chrome://newtab/", id: 7 }] }])],
@@ -366,7 +359,7 @@ test("navigate on Chrome: a url set from outside the page, refused because its w
 });
 
 // Chromium's own pages run no page JS, so navigate sends none from one: in the
-// background it refuses up front, as for Arc's arc: pages.
+// background it refuses up front.
 const newTabFixture = () => ({
   browsers: [chrome([{ id: 1, active: 0, tabs: [{ url: "chrome://newtab/", id: 7 }] }])],
   cg: [{ owner: "Google Chrome" }],
@@ -589,170 +582,6 @@ test("navigate on Chrome: a lost reply after the page reloaded itself loads the 
   assert.equal(world.page("Google Chrome", 0, 0).location.href, "https://next.test/");
 });
 
-const arc = (windows) => ({ name: "Arc", kind: "arc", windows });
-const arcFixture = () => ({
-  browsers: [arc([{ id: "A", active: 0, tabs: [{ url: "https://a0.test/", id: "a0" }, { url: "https://a1.test/", id: "a1" }, { url: "arc://newtab", id: "a2" }] }])],
-  cg: [{ owner: "Finder", pid: 50 }, { owner: "Arc" }],
-});
-const arcNavigate = (i, extra) => world.run(`__perch.navigate(${JSON.stringify({ target: { app: "Arc", tabIndex: i }, url: "https://next.test/", timeout: NAV_TIMEOUT, ...extra })})`);
-
-test("navigate on Arc: the shown tab loads from page JS", () => {
-  install(arcFixture());
-  const r = arcNavigate(0);
-  assert.equal(r.waited, true);
-  assert.equal(r.warning, undefined);
-  assert.deepEqual(paths(), [["assign", "Arc", "https://next.test/"]]);
-});
-
-test("navigate on Arc: a background tab, where page JS hangs, is refused without raise:true", () => {
-  install(arcFixture());
-  assert.throws(() => arcNavigate(1), (e) => /^tab_not_visible: /.test(e.message) && OPT_IN.test(e.message));
-  assert.equal(world.counts["tab.url="], undefined);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-  const r = arcNavigate(1, { raise: true });
-  assert.equal(r.waited, true);
-  assert.equal(r.warning, RAISE);
-  assert.deepEqual(paths(), [["navigate", "Arc", "https://next.test/"]]);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
-// A raised background Arc tab runs no page JS (execute hangs there), so its load
-// is followed through the tab's own url and loading reads.
-const arcBg = (extra) => handleCall("navigate", { url: "https://next.test/", raise: true, target: { tabId: "arc:a1" }, ...extra }).then((res) => JSON.parse(res.content[0].text));
-
-test("navigate tool on Arc: a raised background tab reports the url it settled on, and the one requested", async () => {
-  install(arcFixture());
-  world.state.redirects = { "https://next.test/": "https://final.test/" };
-  const o = await arcBg();
-  assert.equal(o.ok, true);
-  assert.equal(o.url, "https://final.test/");
-  assert.equal(o.requested, "https://next.test/");
-  assert.equal(o.waited, true);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-  assert.equal(world.winSpec("Arc", 0).active, 0);
-});
-
-test("navigate tool on Arc: a raised background tab whose url never moves is load_failed", async () => {
-  install(arcFixture());
-  world.state.noContent = /next\.test/;
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^load_failed: the tab stayed on https:\/\/a1\.test\//);
-  assert.equal(o.tabId, "arc:a1");
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
-test("navigate tool on Arc: a raised background tab whose url can't be read is ok, unwaited", async () => {
-  install(arcFixture());
-  world.tabsOf("Arc", 0)[1].slow = { throws: Infinity, reads: Infinity, target: null };
-  const o = await arcBg();
-  assert.equal(o.ok, true);
-  assert.equal(o.url, "https://next.test/");
-  assert.equal(o.waited, false);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
-test("navigate tool on Arc: a raised background tab still loading its old url at the deadline is a coded timeout", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  world.tabsOf("Arc", 0)[1].shownUrl = () => "https://a1.test/";
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^timeout: https:\/\/next\.test\/ had not committed after 15000ms; the tab shows https:\/\/a1\.test\//);
-});
-
-// Chromium shows a pending url while the old document still answers, so a moved
-// url alone is not a commit.
-test("navigate tool on Arc: a raised background tab that moved but is still loading at the deadline is a coded timeout", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^timeout: https:\/\/next\.test\/ had not committed after 15000ms; the tab shows https:\/\/next\.test\/; it may still load/);
-  assert.equal(o.tabId, "arc:a1");
-});
-
-test("navigate tool on Arc: a raised background tab that commits just before the deadline is ok, waited", async () => {
-  install(arcFixture());
-  world.state.commitMs = NAV_TIMEOUT - 200;
-  const o = await arcBg();
-  assert.equal(o.ok, true);
-  assert.equal(o.url, "https://next.test/");
-  assert.equal(o.waited, true);
-});
-
-// `phases(ms, tab)` gets the ms since the call and returns {busy, url}; busy
-// "throw" makes the loading read fail.
-const arcScripted = (phases) => {
-  const tab = world.tabsOf("Arc", 0)[1], t0 = world.clock.t;
-  const now = () => phases(world.clock.t - t0, tab);
-  Object.defineProperty(tab, "loading", { get: () => () => { const b = now().busy; if (b === "throw") throw new Error("Can't get object."); return b; }, configurable: true });
-  tab.shownUrl = () => now().url;
-};
-
-test("navigate tool on Arc: a raised background tab whose loading reads all fail is a timeout, never ok", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  arcScripted((ms, tab) => ({ busy: "throw", url: tab.pending ? tab.pending.url : tab.page.url }));
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^timeout: https:\/\/next\.test\/ had not committed after 15000ms; the tab shows https:\/\/next\.test\//);
-});
-
-test("navigate tool on Arc: a raised background tab slow to start loading is not taken for a failed load", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  arcScripted((ms) => ms < 500 ? { busy: false, url: "https://a1.test/" } : ms < 1000 ? { busy: true, url: "https://next.test/" } : { busy: false, url: "https://next.test/" });
-  const o = await arcBg();
-  assert.equal(o.ok, true);
-  assert.equal(o.url, "https://next.test/");
-  assert.equal(o.waited, true);
-});
-
-// Chromium shows a pending url before commit and Arc can read loading false
-// before its load starts, so a moved url that reads idle early is not a commit.
-test("navigate tool on Arc: a raised background tab whose url moved while loading read false early is ok only after the commit", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  const moved = (tab) => (tab.pending ? tab.pending.url : tab.page.url);
-  arcScripted((ms, tab) => ({ busy: ms >= 800 && ms < 1200, url: moved(tab) }));
-  const t0 = world.clock.t;
-  const o = await arcBg();
-  assert.equal(o.ok, true);
-  assert.equal(o.url, "https://next.test/");
-  assert.equal(o.waited, true);
-  assert.ok(world.clock.t - t0 >= 1200, `answered at ${world.clock.t - t0}ms, before the load ended`);
-});
-
-test("navigate tool on Arc: a raised background tab whose url moved at once but whose load never ends is a coded timeout", async () => {
-  install(arcFixture());
-  world.state.commitMs = 1e9;
-  arcScripted((ms, tab) => ({ busy: ms >= 800, url: tab.pending ? tab.pending.url : tab.page.url }));
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^timeout: https:\/\/next\.test\/ had not committed after 15000ms; the tab shows https:\/\/next\.test\/; it may still load/);
-});
-
-test("navigate tool on Arc: a raised background tab that never starts loading is load_failed soon after the start grace", async () => {
-  install(arcFixture());
-  world.state.noContent = /next\.test/;
-  const t0 = world.clock.t;
-  const o = await arcBg();
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^load_failed: the tab stayed on https:\/\/a1\.test\//);
-  assert.ok(world.clock.t - t0 <= 1500 + 150, `took ${world.clock.t - t0}ms`);
-});
-
-test("navigate tool on Arc: a tab still on its new-tab page at the deadline is load_failed, not ok", async () => {
-  install({ ...arcFixture(), cg: [{ owner: "Arc" }] });
-  world.winSpec("Arc", 0).active = 2;
-  world.tabsOf("Arc", 0)[2].slow = { throws: 0, reads: Infinity, target: null };
-  const o = JSON.parse((await handleCall("navigate", { url: "https://next.test/", target: { tabId: "arc:a2" } })).content[0].text);
-  assert.equal(o.ok, false);
-  assert.match(o.error, /^load_failed: the tab stayed on arc:\/\/newtab/);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
-});
-
 // Safari has no idle rule (its `loading` is unreliable), so a load that never
 // commits is told apart at the deadline by the stamped document still answering.
 const safariNav = async (args) => {
@@ -814,14 +643,6 @@ test("navigate tool on Chrome: a redirect read once loading settles, with no che
   assert.equal(o.ok, true);
   assert.equal(o.url, "https://a.test/login");
   assert.equal(o.requested, "https://a.test/apply");
-});
-
-test("navigate on Arc: its own new-tab page is refused without raise:true", () => {
-  install(arcFixture());
-  world.winSpec("Arc", 0).active = 2;
-  assert.throws(() => arcNavigate(2), (e) => /^tab_not_visible: /.test(e.message));
-  assert.equal(world.counts["tab.url="], undefined);
-  assert.equal(world.counts["tab.execute"] || 0, 0);
 });
 
 // Live on Safari (macOS 27.2), a url set on a tab behind another app loaded it

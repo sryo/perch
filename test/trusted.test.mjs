@@ -346,19 +346,6 @@ test("trusted input without Accessibility permission fails before posting", asyn
   assert.equal(world.posted.length, 0);
 });
 
-test("screenshot geometry: Arc frame comes from its CG window; inactive tabs need raise", async () => {
-  const world = install({
-    browsers: [{ name: "Arc", kind: "arc", windows: [{ id: "A", active: 0, tabs: tabs(3) }] }],
-    cg: [{ owner: "Arc", pid: 9, wid: 31, x: 5, y: 6, w: 900, h: 700 }],
-  });
-  assert.throws(() => world.run(`__perch.shotGeom({ target: { tabIndex: 2 } })`), /tab_not_visible: /);
-  assert.equal(world.counts["tab.select"], undefined);
-  const g = world.run(`JSON.stringify(__perch.shotGeom({ target: { tabIndex: 0 } }))`);
-  assert.deepEqual(JSON.parse(g), { geom: { x: 5, y: 6, w: 900, h: 700 }, pid: 9, windowNumber: 31, cgBounds: { x: 5, y: 6, w: 900, h: 700 } });
-  assert.equal(world.counts["tab.select"], undefined);
-  assert.equal(world.counts["activate(Arc)"], undefined);
-});
-
 test("screenshot refuses a minimized window instead of capturing another app's pixels", () => {
   const world = install({
     browsers: [{ name: "Google Chrome", kind: "chrome", windows: [{ id: 1, active: 0, x: 10, y: 20, w: 800, h: 600, tabs: tabs(1) }] }],
