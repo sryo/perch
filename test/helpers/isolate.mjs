@@ -20,6 +20,8 @@ focus.granted = true;
 const refuse = (what) => { throw new Error(`test isolation: ${what} reached the real system; install a fake world or stub deps.exec first`); };
 for (const lane of Object.keys(DAEMONS)) DAEMONS[lane] = { run: async () => refuse(`DAEMONS.${lane}`) };
 deps.exec = async (cmd) => refuse(`deps.exec(${cmd})`);
+// Nor a detached loft reaper, which would drive the real browsers after the test.
+deps.reaper = () => {};
 // Nor the Mac's own light or dark setting: a screenshot test that wants one sets it.
 deps.appearance = async () => null;
 // Nor the app running the tests: permission errors say "the app running perch" alone.

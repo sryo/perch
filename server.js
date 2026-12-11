@@ -3858,6 +3858,21 @@ function jxaRuntime(BROWSERS, HANG) {
       }
       return { hit: null, bad: bad };
     },
+    // Desk windows ({app, id, displayId}) another perch left: each closes only while its
+    // center sits on that display, and only while the display is still a loft's.
+    closeDeskWins(a) {
+      return a.wins.map(function (w) {
+        let closed = false;
+        try {
+          const R = loftRect({ displayId: w.displayId });
+          if (alive(w.app)) {
+            const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
+            if (centerIn(R, { x: b.x, y: b.y, w: b.width, h: b.height })) { win.close(); closed = true; }
+          }
+        } catch (e) {}
+        return { app: w.app, id: w.id, closed: closed };
+      });
+    },
     // Each of perch's loft windows (a.wins) that still sits on a loft (a.rects) closes;
     // one that moved off it may be the user's now, or another window with a reused id.
     closeLoftWins(a) {
@@ -6439,7 +6454,7 @@ const loftLabel = () => basename(process.cwd()).replace(/[^A-Za-z0-9._-]+/g, "-"
 async function loftMake(size) {
   const label = loftLabel();
   let out;
-  try { out = await loftRun(["up", size, "--new", "--owner", String(process.pid), ...(label ? ["--label", label] : []), "--wait", String(LOFT_WAIT_S), "--json"], (LOFT_WAIT_S + 15) * 1000); } catch (e) {
+  try { out = await loftRun(["up", size, "--new", ...(label ? ["--label", label] : []), "--wait", String(LOFT_WAIT_S), "--json"], (LOFT_WAIT_S + 15) * 1000); } catch (e) {
     if (e.code === "ENOENT") throw new Error(`no_browser: loft:"${size}" makes a loft, which needs loft installed (github.com/sryo/loft)`);
     let j = null; try { j = JSON.parse(e.stdout); } catch {}
     if (j?.code === "bad_size") throw new Error(`bad_args: ${j.error}`);
@@ -6511,10 +6526,12 @@ export async function loftIdleClose(keys, force = false) {
     else loftForget(app, id, closed, lofts);
   }
   for (const lid of lofts) await loftRelease(lid);
+  await deskFlush();
   await deskCap();
 }
 const KIND_OF_APP = (name) => BROWSERS.find((b) => b.app === name)?.kind;
 function loftForget(app, id, closed, lofts) {
+  deskGone.push({ app, id: String(id) });
   const ids = loft.wins.get(app);
   if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
   const key = `${app}\0${id}`, lid = loft.winLoft.get(key);
@@ -6565,12 +6582,166 @@ async function loftCloseKeys(keys) {
   const lofts = new Set();
   for (const { app, id, closed } of res) loftForget(app, id, closed, lofts);
   for (const lid of lofts) await loftRelease(lid);
+  await deskFlush();
 }
 // perch exiting downs every loft it owns (loft's --owner), and a window still on
 // one would land on the user's display: its loft windows close first, even mid-call.
 export async function loftShutdown() {
+  try { await deskHandOver(); } catch {}
   try { await loftIdleClose(undefined, true); } catch {}
   for (const id of [...loft.owned]) await loftRelease(id);
+  try { await deskFlush(); if (readJson(deskPath())?.wins?.length) deskReaperEnsure(); } catch {}
+}
+
+// ---- the desk across perch servers ----
+// One perch runs per agent stage, so a window parked by one server is worth most to
+// the next. run/loft-desk.json (locked like a room lease) lists every loft window a
+// perch made: {app, id, raw, base, gen, want, displayId, rect, lid (a loft perch made
+// for it), pid (the server using it; null: parked for any server), until}. Lofts are
+// made without loft's --owner, so a parked window outlives its server on its loft; a
+// window whose server died, or parked past `until`, or past DESK_MAX parked, is closed
+// (only while its display is still a loft's) and its loft taken down, by the next
+// perch to make a loft tab, by a server exiting, or by the reaper a server leaves
+// behind (`node server.js --loft-reap`, one at a time, gone once the desk is empty).
+const DESK_MAX = 4;
+const deskPath = () => join(rooms.home, "run", "loft-desk.json");
+const deskReaperPath = () => join(rooms.home, "run", "loft-reaper.json");
+const deskGone = [];
+async function deskChange(update) {
+  try {
+    const r = await roomFileChange(deskPath(), (s) => {
+      const d = s && Array.isArray(s.wins) ? s : { wins: [] };
+      update(d);
+      return d.wins.length ? d : null;
+    });
+    return r.next;
+  } catch { return undefined; }
+}
+const sameWin = (a, b) => a.app === b.app && String(a.id) === String(b.id);
+async function deskFlush() {
+  if (!deskGone.length) return;
+  const gone = deskGone.splice(0);
+  await deskChange((d) => { d.wins = d.wins.filter((w) => !gone.some((g) => sameWin(g, w))); });
+}
+async function deskAdd(w) {
+  await deskChange((d) => { d.wins = d.wins.filter((x) => !sameWin(x, w)); d.wins.push(w); });
+  deskReaperEnsure();
+}
+// Closes desk windows past their time or whose server is gone, and the parked ones
+// past DESK_MAX (the soonest due first); answers how many went.
+export async function deskReap(now = Date.now()) {
+  const gone = [];
+  await deskChange((d) => {
+    d.wins = d.wins.filter((w) => {
+      const dead = w.pid != null ? w.pid !== process.pid && !pidAlive(w.pid) : now >= w.until;
+      if (dead) gone.push(w);
+      return !dead;
+    });
+    const parked = d.wins.filter((w) => w.pid == null).sort((a, b) => a.until - b.until);
+    for (const w of parked.slice(0, Math.max(0, parked.length - DESK_MAX))) { gone.push(w); d.wins.splice(d.wins.indexOf(w), 1); }
+  });
+  if (gone.length) await deskClose(gone);
+  return gone.length;
+}
+async function deskClose(ws) {
+  try { await rt("closeDeskWins", { wins: ws.map(({ app, id, displayId }) => ({ app, id, displayId })) }); } catch {}
+  // loft reuses ids: only the loft this entry was made on (its display and start) goes down.
+  for (const w of ws) {
+    const h = w.lid ? loftHolder(w.lid) : null;
+    if (h && h.displayId === w.displayId && h.started === w.started) { try { await loftRun(["down", w.lid]); } catch {} }
+  }
+}
+// Exiting: this server's Chromium loft windows park, and as many as the desk takes
+// (DESK_MAX parked) go to it, newest first, unowned; the rest close as before.
+async function deskHandOver() {
+  const live = loftKeys().filter((k) => !loft.parked.has(k) && KIND_OF_APP(k.split("\0")[0]) === "chrome");
+  if (live.length) {
+    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects });
+    const lofts = new Set();
+    for (const { app, id, base, closed } of res) { if (base) deskPark(`${app}\0${id}`, base); else loftForget(app, id, closed, lofts); }
+    for (const lid of lofts) await loftRelease(lid);
+  }
+  if (!loft.parked.size) return;
+  const until = Date.now() + (loftIdle.ms > 0 ? loftIdle.ms : LOFT_IDLE_MS), handed = [];
+  await deskChange((d) => {
+    let room = DESK_MAX - d.wins.filter((w) => w.pid == null).length;
+    for (const [key, e] of [...loft.parked].reverse()) {
+      if (room-- <= 0) break;
+      const info = loft.winInfo.get(key) || {}, base = `${KEY_OF_APP(e.app)}:${e.raw}`;
+      const old = d.wins.find((w) => sameWin(w, e));
+      d.wins = d.wins.filter((w) => !sameWin(w, e));
+      d.wins.push({ app: e.app, id: String(e.id), raw: e.raw, base, gen: loft.gens.get(base) || 0, want: e.want, displayId: e.displayId, rect: info.rect || null, lid: loft.winLoft.get(key) || null, started: old ? old.started : null, pid: null, until });
+      handed.push(key);
+    }
+  });
+  // Handed windows leave this server's lists, so neither its close nor its loft downs touch them.
+  for (const key of handed) {
+    const [app, id] = key.split("\0"), ids = loft.wins.get(app), lid = loft.winLoft.get(key);
+    if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
+    if (lid) { loft.winLoft.delete(key); loft.owned.delete(lid); }
+    loft.parked.delete(key);
+    loft.winInfo.delete(key);
+    loftIdle.used.delete(key);
+  }
+}
+const KEY_OF_APP = (name) => BROWSERS.find((b) => b.app === name)?.key;
+// new_tab {loft} from a window another server parked: claimed under the lock, then
+// re-proven and loaded from its page as deskTake does; one that isn't as left closes.
+async function deskAdopt(want, app, url) {
+  for (let n = 0; n < DESK_MAX; n++) {
+    let w = null;
+    const now = Date.now();
+    await deskChange((d) => {
+      const c = d.wins.filter((x) => x.pid == null && x.want === want && (!app || x.app === app) && now < x.until).sort((a, b) => b.until - a.until)[0];
+      if (c) { c.pid = process.pid; w = { ...c }; }
+    });
+    if (!w) return null;
+    const prior = loft.gens.get(w.base);
+    loft.gens.set(w.base, Math.max(prior || 0, w.gen || 0));
+    loft.ever = true;
+    let r = null;
+    try { r = await rt("loftReuse", { app: app || null, url, cands: [{ app: w.app, id: w.id, raw: w.raw, displayId: w.displayId }] }); } catch {}
+    if (r && r.hit) {
+      const { loftWin, ...out } = r.hit, key = `${out.app}\0${loftWin.id}`;
+      if (!loft.wins.has(out.app)) loft.wins.set(out.app, new Set());
+      loft.wins.get(out.app).add(loftWin.id);
+      if (w.lid) { loft.winLoft.set(key, w.lid); loft.owned.add(w.lid); out.loft = w.lid; }
+      loft.winInfo.set(key, { want, displayId: w.displayId, rect: loftWin.rect });
+      loft.tabWin.set(out.tabId, key);
+      loftIdle.used.set(key, Date.now());
+      const R = loftWin.rect;
+      if (!loft.rects.some((x) => x.x === R.x && x.y === R.y && x.w === R.w && x.h === R.h)) loft.rects.push(R);
+      if (!loft.displays.includes(w.displayId)) loft.displays.push(w.displayId);
+      out.note = loftIdleNote(out.loft);
+      return out;
+    }
+    if (prior == null) loft.gens.delete(w.base);
+    if (r && !r.bad.length) { await deskChange((d) => { for (const x of d.wins) if (sameWin(x, w)) x.pid = null; }); return null; }
+    await deskChange((d) => { d.wins = d.wins.filter((x) => !sameWin(x, w)); });
+    await deskClose([w]);
+  }
+  return null;
+}
+// The reaper a server leaves when the desk holds windows: one at a time, by its pid file.
+function deskReaperEnsure() {
+  try {
+    if (pidAlive(readJson(deskReaperPath())?.pid)) return;
+    deps.reaper();
+  } catch {}
+}
+export async function deskReaperLoop() {
+  const mine = readJson(deskReaperPath());
+  if (mine && mine.pid !== process.pid && pidAlive(mine.pid)) return;
+  writeJson(deskReaperPath(), { pid: process.pid });
+  try {
+    for (;;) {
+      await deskReap();
+      const d = readJson(deskPath());
+      if (!d || !d.wins?.length) return;
+      const due = Math.min(...d.wins.map((w) => (w.pid == null ? w.until : Date.now() + 30000)));
+      await sleep(Math.max(2000, Math.min(15000, due - Date.now())));
+    }
+  } finally { if (readJson(deskReaperPath())?.pid === process.pid) rmSync(deskReaperPath(), { force: true }); }
 }
 const loftHome = () => process.env.LOFT_HOME || join(homedir(), "Library", "Application Support", "loft");
 export function loftHolder(id = "default") {
@@ -6596,7 +6767,8 @@ async function loftTab(url, app, from, label, onLoft) {
   // job never needs a window of the user's (which they may have minimized).
   if (id === "default" && !loftHolder(id)) { size = ROUTE_LOFT; id = size; }
   const want = size || id;
-  if (/^(https?:|about:blank$)/i.test(at)) { const hit = await deskTake(want, app, at); if (hit) return hit; }
+  await deskReap();
+  if (/^(https?:|about:blank$)/i.test(at)) { const hit = (await deskTake(want, app, at)) || (await deskAdopt(want, app, at)); if (hit) return hit; }
   // A parked window holds a display, and macOS takes only so many.
   if (size && loft.parked.size) await loftCloseKeys([...loft.parked.keys()]);
   if (size) id = await loftMake(size);
@@ -6609,7 +6781,9 @@ async function loftTab(url, app, from, label, onLoft) {
   if (size && loftWin) { loft.winLoft.set(`${out.app}\0${loftWin.id}`, id); out.loft = id; }
   if (loftWin) {
     loft.tabWin.set(out.tabId, `${out.app}\0${loftWin.id}`);
-    loft.winInfo.set(`${out.app}\0${loftWin.id}`, { want, displayId: h.displayId });
+    loft.winInfo.set(`${out.app}\0${loftWin.id}`, { want, displayId: h.displayId, rect: loftWin.rect });
+    const base = out.tabId.replace(/~\d+$/, "");
+    await deskAdd({ app: out.app, id: String(loftWin.id), raw: base.slice(base.indexOf(":") + 1), base, gen: 0, want, displayId: h.displayId, rect: loftWin.rect, lid: size ? id : null, started: h.started ?? null, pid: process.pid, until: 0 });
     if (!loft.wins.has(out.app)) loft.wins.set(out.app, new Set());
     loft.wins.get(out.app).add(loftWin.id);
     loftIdle.used.set(`${out.app}\0${loftWin.id}`, Date.now());
@@ -6719,6 +6893,7 @@ async function closeTab({ tabId } = {}) {
   const { loftClosed, ...out } = r, lofts = new Set();
   loftForget(loftClosed.app, loftClosed.id, false, lofts);
   for (const lid of lofts) await loftRelease(lid);
+  await deskFlush();
   return { ...out, window: true };
 }
 
@@ -6743,7 +6918,8 @@ async function macAppearance() {
   try { return /^Dark/.test((await exec("defaults", ["read", "-g", "AppleInterfaceStyle"], { timeout: 2000 })).stdout) ? "dark" : "light"; }
   catch { return "light"; }
 }
-export const deps = { exec, dialogs: probeDialogs, appearance: macAppearance, notify: (a) => notify(a), grantee: responsibleApp,
+export const deps = { exec, dialogs: probeDialogs,
+  reaper: () => { const c = spawn(process.execPath, [fileURLToPath(import.meta.url), "--loft-reap"], { detached: true, stdio: "ignore", env: process.env }); c.unref(); }, appearance: macAppearance, notify: (a) => notify(a), grantee: responsibleApp,
   post: (message, opts) => jxa(`
     const app = Application.currentApplication();
     app.includeStandardAdditions = true;
@@ -11610,6 +11786,8 @@ async function handOff(tabId) {
   loftIdle.used.delete(key);
   loft.winInfo.delete(key);
   loft.parked.delete(key);
+  deskGone.push({ app, id });
+  await deskFlush();
   const lid = loft.winLoft.get(key);
   if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
   loftIdleArm(0);
@@ -13020,7 +13198,12 @@ export function createServer() {
 }
 
 // Start only when run as the entry point (realpath: npm's bin is a symlink), so tests can import.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes("--loft-reap")) {
+  try { await deskReaperLoop(); } catch {}
+  for (const d of Object.values(DAEMONS)) { try { d.kill(); } catch {} }
+  process.exit(0);
+}
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url) && !process.argv.includes("--loft-reap")) {
   const server = createServer();
   // The daemons' pipes keep node alive, so a closed client would leave this
   // process and its osascript REPLs running for good.

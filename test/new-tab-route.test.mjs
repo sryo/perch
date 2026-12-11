@@ -84,7 +84,7 @@ test("with no loft up, perch makes one at 1280x800", async () => {
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.equal(o.routed, "loft");
   assert.equal(o.loft, "loft-1");
-  assert.deepEqual(loftRuns(), [`up 1280x800 --new --owner ${process.pid} --label ${basename(process.cwd())} --wait 60 --json`]);
+  assert.deepEqual(loftRuns(), [`up 1280x800 --new --label ${basename(process.cwd())} --wait 60 --json`]);
   assert.deepEqual(activations(), []);
 });
 

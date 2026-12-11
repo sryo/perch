@@ -7,8 +7,13 @@
 //   node scripts/handoff-live.mjs --yes
 // --desk instead: two loft tabs in sequence, the second taking the first one's parked
 // window (same window, nothing made, front app never away), the first handle stale,
-// sessionStorage gone; perch exiting closes the parked window.
+// sessionStorage gone; perch exiting hands the parked window to the desk, and the
+// reaper it leaves closes it once its time (15s here) is up.
 //   node scripts/handoff-live.mjs --yes --desk
+// --servers instead: two perch servers in sequence, as one per agent stage; the second
+// adopts the window the first parked on exit (front app never away), and the reaper
+// the second leaves closes it and downs its loft once its time (15s here) is up.
+//   node scripts/handoff-live.mjs --yes --servers
 // The last line is the number of failed checks.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -46,7 +51,7 @@ async function desk() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = (n) => `http://127.0.0.1:${server.address().port}/job${n}${mark}`;
   const winExists = (id) => jxa(`try { Application(${JSON.stringify(APP)}).windows.byId(${Number(id)}).id(); "yes" } catch (e) { "no" }`) === "yes";
-  const client = await connect({ timeoutMs: 90000, env: { ...process.env, PERCH_AWAKE: "0" } });
+  const client = await connect({ timeoutMs: 90000, env: { ...process.env, PERCH_AWAKE: "0", PERCH_LOFT_IDLE_MS: "15000" } });
   let wid = null;
   try {
     const a = parse(await watched("desk: first loft tab", () => client.call("new_tab", { app: APP, url: url(1), loft: "1280x800" }), true));
@@ -72,7 +77,53 @@ async function desk() {
     client.close();
   }
   await new Promise((r) => setTimeout(r, 3000));
-  check(wid != null && !winExists(wid), "perch exiting closed the parked window");
+  check(wid != null && winExists(wid), "perch exiting left the parked window for the next perch");
+  let gone = false;
+  for (let i = 0; i < 40 && !gone; i++) { await new Promise((r) => setTimeout(r, 1000)); gone = !winExists(wid); }
+  check(gone, "the reaper closed it once its time was up");
+  server.close();
+  check(frontPid() === front0, "front app unchanged at the end");
+  console.log(failed);
+  process.exit(failed ? 1 : 0);
+}
+async function servers() {
+  const { createServer } = await import("node:http");
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(join(ROOT, "test", "fixtures", "job-widgets.html"));
+  const server = createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(html); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = (n) => `http://127.0.0.1:${server.address().port}/job${n}${mark}`;
+  const winExists = (id) => jxa(`try { Application(${JSON.stringify(APP)}).windows.byId(${Number(id)}).id(); "yes" } catch (e) { "no" }`) === "yes";
+  const loftUp = (id) => { try { return !/ is down$/m.test(execFileSync("loft", ["status", id], { encoding: "utf8" })); } catch { return false; } };
+  const env = { ...process.env, PERCH_AWAKE: "0", PERCH_LOFT_IDLE_MS: "15000" };
+  let wid = null, lid = null;
+  try {
+    const one = await connect({ timeoutMs: 90000, env });
+    try {
+      const a = parse(await watched("servers: first perch's loft tab", () => one.call("new_tab", { app: APP, url: url(1), loft: "1280x800" }), true));
+      check(!!(a.o && a.o.tabId), `first perch: ${a.t}`);
+      wid = (mine()[0] || {}).id;
+      lid = a.o && a.o.loft;
+    } finally { one.close(); }
+    await new Promise((r) => setTimeout(r, 3000));
+    check(wid != null && winExists(wid) && loftUp(lid), `the first perch exited and its window waits, parked, its loft up (${wid}, ${lid})`);
+    const two = await connect({ timeoutMs: 90000, env });
+    try {
+      const b = parse(await watched("servers: second perch adopts", () => two.call("new_tab", { app: APP, url: url(2), loft: "1280x800" })));
+      check(!!(b.o && b.o.tabId) && b.o.loft === lid, `second perch: ${b.t}`);
+      const w2 = mine();
+      check(w2.length === 1 && w2[0].id === wid, `the same window took it: ${JSON.stringify(w2)}`);
+      const href = parse(await two.call("eval_js", { script: "return location.href", target: { tabId: b.o.tabId } }));
+      check(href.t === url(2), `loaded from the page: ${href.t}`);
+      await two.call("close_tab", { tabId: b.o.tabId });
+    } finally { two.close(); }
+  } catch (e) {
+    failed++;
+    console.error(`FAIL ${e.message}`);
+  }
+  let gone = false;
+  for (let i = 0; i < 40 && !gone; i++) { await new Promise((r) => setTimeout(r, 1000)); gone = wid != null && !winExists(wid) && !loftUp(lid); }
+  check(gone, `the reaper closed the parked window and downed ${lid}`);
   server.close();
   check(frontPid() === front0, "front app unchanged at the end");
   console.log(failed);
@@ -81,6 +132,7 @@ async function desk() {
 const parse = (r) => { const t = text(r); try { return { t, o: JSON.parse(t) }; } catch { return { t, o: null }; } };
 
 if (process.argv.includes("--desk")) await desk();
+if (process.argv.includes("--servers")) await servers();
 const client = await connect({ timeoutMs: 90000, env: { ...process.env, PERCH_AWAKE: "0" } });
 let tab = null;
 try {

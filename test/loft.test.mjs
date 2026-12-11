@@ -7,7 +7,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, deps } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, deskReap, deskReaperLoop, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, deps } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
 import { page } from "./helpers/page.mjs";
@@ -317,9 +317,12 @@ test("R3 close_tab on the last tab of perch's loft window parks that window, bla
   assert.deepEqual(world.log.filter(([k]) => k === "closeWindow"), []);
   assert.equal(world.tabsOf("Google Chrome", 0)[0].page.url, "about:blank");
   assert.match((await call("eval_js", { script: "return 1", target: { tabId: o.tabId } })).t, /^error: stale_tab: /);
+  // Exiting hands it to the desk for the next perch; past its time it closes.
   await loftShutdown();
-  assert.deepEqual(world.log.filter(([k]) => k === "closeWindow").map(([, , id]) => id), [901]);
+  assert.deepEqual(world.log.filter(([k]) => k === "closeWindow"), []);
   assert.equal(loft.wins.size, 0, "perch forgets the window");
+  await deskReap(Infinity);
+  assert.deepEqual(world.log.filter(([k]) => k === "closeWindow").map(([, , id]) => id), [901]);
   // The user's last tab is still refused.
   const u = await call("close_tab", { tabId: "chrome:u" });
   assert.deepEqual(u.o, { ok: false, error: "last tab in its window; closing it would close the window" });
@@ -466,7 +469,8 @@ test("S1 loft:\"WxH\" makes a loft that size, owned by perch, and opens the wind
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.deepEqual(runs(), [`up 1280x800 --new --owner ${process.pid} --label ${basename(process.cwd())} --wait 60 --json`]);
+  // No --owner: the desk outlives this perch (see D8), so its reaper downs the loft.
+  assert.deepEqual(runs(), [`up 1280x800 --new --label ${basename(process.cwd())} --wait 60 --json`]);
   assert.deepEqual(made().map(([, , , p]) => p), [{ bounds: { x: -1280, y: 0, width: 1280, height: 800 } }]);
   assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", loft: "loft-1", note: "loft-1 is this tab's alone: close_tab when you're done and it goes; unused for 60 minutes, perch closes it" });
 });
@@ -484,7 +488,8 @@ test("S2 each loft:\"WxH\" call gets a loft of its own, so two windows of one si
   await call("close_tab", { tabId: b.o.tabId });
   assert.deepEqual(runs().slice(2), []);
   await loftShutdown();
-  assert.deepEqual(runs().slice(2), ["down loft-1", "down loft-2"]);
+  await deskReap(Infinity);
+  assert.deepEqual(runs().slice(2).sort(), ["down loft-1", "down loft-2"]);
 });
 
 // A filled form the user must submit: the agent hands its tab over, and perch neither
@@ -535,17 +540,19 @@ test("S5 calls for one size at once each get their own loft, and every one goes 
   assert.deepEqual(tabs.map((x) => x.o.loft).sort(), ["loft-1", "loft-2", "loft-3"], tabs.map((x) => x.t).join(" "));
   for (const x of tabs) await call("close_tab", { tabId: x.o.tabId });
   await loftShutdown();
+  await deskReap(Infinity);
   assert.deepEqual(runs().filter((l) => l.startsWith("down ")).sort(), ["down loft-1", "down loft-2", "down loft-3"]);
   assert.equal(loft.owned.size + loft.winLoft.size, 0);
 });
 
-test("S6 a loft perch's map lost still goes with its last window: its record names perch as owner", async () => {
+test("S6 a loft perch's map lost still goes with its window: the desk names it", async () => {
   const runs = sized();
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
   const { o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
   loft.owned.clear();
   await call("close_tab", { tabId: o.tabId });
   await loftShutdown();
+  await deskReap(Infinity);
   assert.deepEqual(runs().slice(1), ["down loft-1"]);
 });
 
@@ -693,11 +700,12 @@ test("I5 PERCH_LOFT_IDLE_MS=0 never closes a loft window for idle", async () => 
 // perch exiting (its client gone) takes down the lofts it made, as their owner;
 // a window left on one would land on the user's display, so it closes them first,
 // mid-call too, since nothing will answer for them after.
-test("X1 on exit perch closes its loft windows, then downs its lofts, even mid-call", async () => {
+test("X1 on exit perch closes its loft windows the desk doesn't take, then downs their lofts, even mid-call", async () => {
   const runs = sized();
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
   loftIdle.ms = 3600000;
   await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  world.state.jsOff = true;
   loftIdle.busy++;
   try { await loftShutdown(); } finally { loftIdle.busy--; }
   assert.deepEqual(closedWins(), [901]);
@@ -885,4 +893,109 @@ test("P1 Safari: a loft page's popup window is moved onto its loft too", async (
   assert.deepEqual([w.id, w.x, w.y], [950, 4470, 150]);
   assert.equal(loft.tabWin.get(c.o.opened.tabId), "Safari\u0000950");
   assert.deepEqual(activations(), []);
+});
+
+// Across servers (one perch per agent stage): exiting hands parked windows to the
+// desk (run/loft-desk.json); the next server's loft tab adopts one.
+const deskFile = () => join(rooms.home, "run", "loft-desk.json");
+const desk = () => { try { return JSON.parse(readFileSync(deskFile(), "utf8")).wins; } catch { return []; } };
+function nextServer() {
+  for (const m of [loft.wins, loft.owned, loft.winLoft, loft.tabWin, loft.parked, loft.winInfo, loft.gens]) m.clear();
+  loft.rects.length = 0;
+  loft.displays.length = 0;
+  loft.ever = false;
+}
+test("D8 the next perch adopts the window the last one parked on exit: one window made, the url loaded from its page", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  let reapers = 0;
+  const reaper = deps.reaper;
+  deps.reaper = () => { reapers++; };
+  try {
+    const a = await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+    await loftShutdown();
+    assert.deepEqual(closedWins(), []);
+    assert.deepEqual(runs().filter((l) => l.startsWith("down ")), [], "its loft stays up for the next perch");
+    assert.deepEqual(desk().map((w) => [w.id, w.pid, w.lid]), [["901", null, "loft-1"]]);
+    assert.ok(reapers >= 1, "a reaper is left to close it if no perch comes");
+    nextServer();
+    world.reset();
+    const b = await call("new_tab", { url: "https://two.test/", loft: "1280x800" });
+    assert.equal(b.r.isError, undefined, b.t);
+    assert.deepEqual(made(), []);
+    assert.equal(world.counts["tab.url="], undefined);
+    assert.equal(deskTab().page.url, "https://two.test/");
+    assert.deepEqual([b.o.tabId, b.o.loft], ["chrome:w901~1", "loft-1"]);
+    assert.notEqual(b.o.tabId, a.o.tabId);
+    assert.deepEqual(desk().map((w) => [w.id, w.pid]), [["901", process.pid]], "claimed by this perch");
+    await call("close_tab", { tabId: b.o.tabId });
+    await loftShutdown();
+    await deskReap(Infinity);
+    assert.deepEqual(closedWins(), [901]);
+    assert.deepEqual(runs().filter((l) => l.startsWith("down ")), ["down loft-1"]);
+    assert.deepEqual(desk(), []);
+  } finally { deps.reaper = reaper; }
+});
+
+test("D9 a desk window whose perch died is closed and its loft downed; a live perch's is left alone", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await call("new_tab", { url: "https://two.test/", loft: "1280x800" });
+  const wins = desk();
+  wins[0].pid = 2 ** 22 + 12345; // no such process
+  writeFileSync(deskFile(), JSON.stringify({ wins }));
+  assert.equal(await deskReap(), 1);
+  assert.deepEqual(closedWins(), [Number(wins[0].id)]);
+  assert.deepEqual(runs().filter((l) => l.startsWith("down ")), [`down ${wins[0].lid}`]);
+  assert.deepEqual(desk().map((w) => w.id), [wins[1].id]);
+});
+
+test("D10 a desk window whose display is no longer a loft's is never closed", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await loftShutdown();
+  world.state.displays = [LOFT_DISPLAY];
+  await deskReap(Infinity);
+  assert.deepEqual(closedWins(), []);
+  assert.deepEqual(desk(), []);
+});
+
+test("D11 the desk keeps at most four parked; an exit past that closes its own", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  // Sizes no parked window has, so each server makes its own.
+  for (const n of [1, 2, 3, 4, 5]) {
+    await call("new_tab", { url: `https://job${n}.test/`, loft: `${1280 + n}x800` });
+    await loftShutdown();
+    nextServer();
+  }
+  await deskReap();
+  assert.equal(desk().filter((w) => w.pid == null).length, 4);
+  assert.equal(closedWins().length, 1);
+});
+
+test("D12 the reaper closes what is due and stops once the desk is empty", async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  loftIdle.ms = 1;
+  await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await loftShutdown();
+  await new Promise((r) => setTimeout(r, 5));
+  await deskReaperLoop();
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(desk(), []);
+});
+
+test("D13 loft reuses ids: a desk entry downs its loft only while that id is still the loft it was made on", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://one.test/", loft: "1280x800" });
+  await loftShutdown();
+  const f = join(home, "lofts", "loft-1.json");
+  const rec = JSON.parse(readFileSync(f, "utf8"));
+  writeFileSync(f, JSON.stringify({ ...rec, started: "2026-12-11T20:00:00Z" }));
+  await deskReap(Infinity);
+  assert.deepEqual(runs().filter((l) => l.startsWith("down ")), []);
 });

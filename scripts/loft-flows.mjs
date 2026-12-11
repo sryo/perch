@@ -29,6 +29,7 @@ async function server(src, world, home) {
   m.deps.exec = async (cmd) => { throw new Error(`loft-flows: ${cmd} reached the real system`); };
   m.deps.appearance = async () => null;
   m.deps.grantee = async () => null;
+  m.deps.reaper = () => {};
   m.rooms.home = join(home, "rooms");
   m.focus.granted = false;
   m.loftIdle.ms = 0;
