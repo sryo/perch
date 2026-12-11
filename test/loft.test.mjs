@@ -7,7 +7,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, launchLeftovers, sweepLeftovers } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, deps } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
 import { page } from "./helpers/page.mjs";
@@ -52,21 +52,18 @@ beforeEach((t) => {
   loft.displays.length = 0;
   loftIdle.closed.clear();
   loftIdle.ms = 3600000;
-  loft.safari = { launch: async () => {} };
+  // Never the real loft: a test that wants one sets the fake (sized()).
+  process.env.LOFT_BIN = join(home, "no-such-loft");
+  delete process.env.FAKE_LOFT_LOG;
 });
 
-test("R1 a down loft is no_browser naming loft up, before any Apple Event", async () => {
-  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Google Chrome" }] });
-  let { t } = await call("new_tab", { url: "https://a.test/", loft: true });
-  assert.equal(t, DOWN, "no holder.json");
-  holder({ pid: 99999999 });
-  ({ t } = await call("new_tab", { url: "https://a.test/", loft: true }));
-  assert.equal(t, DOWN, "the holder's pid is gone");
-  assert.deepEqual(world.aeLog, []);
-  // A down loft needs no focus: the call is refused before the grant is asked for.
-  focus.granted = false;
-  ({ t } = await call("new_tab", { url: "https://a.test/", loft: true }));
-  assert.equal(t, DOWN);
+test("R1 with the default loft down, loft:true makes one of the routed size, so no window of the user's is needed", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  const { r, o } = await call("new_tab", { url: "https://a.test/", loft: true });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.match(runs()[0], /^up 1280x800 --new /);
+  assert.equal(o.loft, "loft-1");
 });
 
 test("R1 a holder whose display is gone or isn't loft's makes no window", async () => {
@@ -150,36 +147,21 @@ test("R1 a window whose center is on the loft but hangs onto the user's display 
 // to the front making the window (Chromium) isn't asked for the focus grant; the
 // window opens in Safari instead, which makes one without taking focus, started in
 // the background when it isn't running. The result says so: Safari has its own logins.
-test("F1 without the focus grant, a loft window opens in Safari instead of asking, and says so", async () => {
+test("F1 without the focus grant and with the user at the Mac, the loft window still opens in their Chromium browser, with their sign-ins; a raise is given back at once and said", async () => {
+  // Live (Canary, 2026-12-11): every outside way to make a Chromium tab or window
+  // raised it, and Safari's windows showed on the user's display with none of their
+  // sign-ins. The user chose a raise, given back, over a refusal or Safari.
   focus.granted = false;
-  install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }, { owner: "Safari" }] });
+  install({ browsers: [chrome([userWin()], { raiseOnMake: true }), safari([userWin("s")])], cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }, { owner: "Safari", pid: 400 }] });
+  world.state.idleSecs = 5;
   holder();
-  let asked = 0;
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: true });
   assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.equal(o.app, "Safari");
-  assert.match(o.note, /^opened in Safari: Google Chrome would have come to the front, and the user hasn't allowed focus; Safari has its own sign-ins/);
-  assert.deepEqual(made().map(([, app, via]) => [app, via]), [["Safari", "document"]]);
-  assert.deepEqual(activations(), []);
-  void asked;
-});
-
-test("F1 a named browser falls back too; with the grant, the named browser is used", async () => {
-  for (const [app, spec] of [["Google Chrome", chrome([userWin()])]]) {
-    focus.granted = false;
-    install({ browsers: [spec, safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: app }, { owner: "Safari" }] });
-    holder();
-    const { r, o } = await call("new_tab", { app, url: "https://job.test/", loft: true });
-    assert.equal(r.isError, undefined, `${app}: ${JSON.stringify(o)}`);
-    assert.equal(o.app, "Safari", app);
-    assert.match(o.note, /^opened in Safari: Google Chrome would have come/, app);
-  }
-  focus.granted = true;
-  install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
-  holder();
-  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
   assert.equal(o.app, "Google Chrome");
-  assert.equal(o.note, "close_tab when you're done; unused for 60 minutes, perch closes it", "no fallback said, only how to close it");
+  assert.match(o.warning, /^creating the window brought the browser to the front for a moment; perch gave the front back to the app the user was in$/);
+  assert.deepEqual(made().map(([, app, via]) => [app, via]), [["Google Chrome", "window"]]);
+  assert.deepEqual(activations(), []);
+  assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), [["activatePid", 200]]);
 });
 
 test("A1 without the grant, while the user is away, the loft window opens in their Chromium browser and the app they left gets the front back", async () => {
@@ -230,44 +212,34 @@ test("A1 the new loft window topping the window list is no raise: nothing is giv
   assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), []);
 });
 
-test("A2 a user idle under five minutes is present: Safari, as without the grant", async () => {
-  focus.granted = false;
-  install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }, { owner: "Safari" }] });
-  world.state.idleSecs = 299;
-  holder();
-  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
-  assert.equal(o.app, "Safari", JSON.stringify(o));
-  assert.match(o.note, /^opened in Safari: Google Chrome would have come to the front, and the user hasn.t allowed focus/);
+test("A2 a user idle under five minutes is present: a raise given back is said; away, it is not", async () => {
+  for (const [idle, said] of [[299, true], [301, false]]) {
+    focus.granted = false;
+    install({ browsers: [chrome([userWin()], { raiseOnMake: true }), safari([userWin("s")])], cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }, { owner: "Safari", pid: 400 }] });
+    world.state.idleSecs = idle;
+    holder();
+    const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+    assert.equal(o.app, "Google Chrome", JSON.stringify(o));
+    if (said) assert.match(o.warning, /^creating the window brought the browser to the front for a moment; perch gave the front back to the app the user was in$/);
+    else assert.equal(o.warning, undefined);
+    assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), [["activatePid", 200]], String(idle));
+  }
 });
 
 test("A2 a user watching a video is present however long the input was quiet; an agent's caffeinate is not them", async () => {
   focus.granted = false;
   install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }, { owner: "Safari" }] });
+  install({ browsers: [chrome([userWin()], { raiseOnMake: true }), safari([userWin("s")])], cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }, { owner: "Safari", pid: 400 }] });
   world.state.idleSecs = 3600;
   world.state.holds = [{ "Process Name": "caffeinate", AssertType: "PreventUserIdleDisplaySleep" }, { "Process Name": "Arc Helper", AssertType: "PreventUserIdleDisplaySleep" }];
   holder();
   let { o } = await call("new_tab", { url: "https://job.test/", loft: true });
-  assert.equal(o.app, "Safari", JSON.stringify(o));
+  assert.equal(o.app, "Google Chrome", JSON.stringify(o));
+  assert.match(o.warning ?? "", /gave the front back/, "present: said");
   world.state.holds = [{ "Process Name": "caffeinate", AssertType: "PreventUserIdleDisplaySleep" }, { "Process Name": "Claude", AssertType: "NoIdleSleepAssertion" }];
   ({ o } = await call("new_tab", { url: "https://job2.test/", loft: true }));
   assert.equal(o.app, "Google Chrome", JSON.stringify(o));
-});
-
-test("F2 Safari not running is started in the background first; a launch that fails says so", async () => {
-  focus.granted = false;
-  const saf = safari([], { running: false });
-  install({ browsers: [chrome([userWin()]), saf], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
-  holder();
-  const launched = [];
-  loft.safari = { launch: async () => { launched.push("launch Safari"); saf.running = true; } };
-  let { r, o } = await call("new_tab", { url: "https://job.test/", loft: true });
-  assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.deepEqual(launched, ["launch Safari"]);
-  assert.equal(o.app, "Safari");
-  saf.running = false;
-  loft.safari = { launch: async () => { throw new Error("LSOpen failed"); } };
-  ({ o } = await call("new_tab", { url: "https://job.test/", loft: true }));
-  assert.match(o, /^error: no_browser: Google Chrome would come to the front without the user's focus grant, and Safari, which wouldn't, could not be started \(LSOpen failed\)/);
+  assert.equal(o.warning, undefined, "away: not said");
 });
 
 test("R1 the browser in front gets the user's window back in front of the loft window", async () => {
@@ -445,8 +417,6 @@ test("M1 a bad loft id is bad_args", async () => {
     const { t } = await call("new_tab", { url: "https://a.test/", loft: loftArg });
     assert.match(t, /^error: bad_args: new_tab loft takes true, a loft id or WxH/, JSON.stringify(loftArg));
   }
-  const { t } = await call("new_tab", { url: "https://a.test/", loft: "default" });
-  assert.equal(t, DOWN, "\"default\" is the default loft");
   assert.deepEqual(world.aeLog, []);
 });
 
@@ -504,6 +474,27 @@ test("S2 each loft:\"WxH\" call gets a loft of its own, so two windows of one si
   assert.deepEqual(runs().slice(2), ["down loft-1"]);
   await call("close_tab", { tabId: b.o.tabId });
   assert.deepEqual(runs().slice(2), ["down loft-1", "down loft-2"]);
+});
+
+// A filled form the user must submit: the agent hands its tab over, and perch neither
+// closes the window when idle nor when it exits; the window moves onto the user's
+// display (a bounds change, nothing raised) and its loft goes.
+test("S7 notify {tabId} hands a loft window to the user: moved onto their display, never closed, its loft let go", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  world.state.screens = [{ x: 0, y: 0, w: 1710, h: 1107 }];
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  const post = deps.post;
+  deps.post = async () => {};
+  let given;
+  try { ({ o: given } = await call("notify", { message: "Ready: review and submit", tabId: o.tabId })); } finally { deps.post = post; }
+  assert.deepEqual(given, { ok: true, handed: o.tabId, moved: true });
+  assert.deepEqual(world.log.filter(([k]) => k === "bounds").at(-1), ["bounds", "Google Chrome", 901, { x: 60, y: 60, width: 1280, height: 800 }]);
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+  assert.equal(loft.wins.size, 0, "perch forgets the window");
+  await loftShutdown();
+  assert.deepEqual(closedWins(), [], "exiting closes nothing of the user's");
+  assert.deepEqual(activations(), []);
 });
 
 test("S5 calls for one size at once each get their own loft, and every one goes with its window", async () => {
@@ -574,99 +565,15 @@ test("S4 loft ids follow rooms' pattern, so a size is never an id", async () => 
   assert.match(t, /^error: bad_args: new_tab loft takes true, a loft id or WxH/);
 });
 
-test("F3 after starting Safari itself, perch closes only the start-page windows that launch opened", () => {
-  const wins = [
-    { id: 1, urls: ["favorites://"] },
-    { id: 2, urls: ["topsites://"] },
-    { id: 3, urls: [""] },
-    { id: 4, urls: ["https://restored.test/"] },
-    { id: 5, urls: ["favorites://", "https://kept.test/"] },
-    { id: 6, urls: ["about:blank"] },
-  ];
-  assert.deepEqual(launchLeftovers(wins), [1, 2, 3, 6]);
-  assert.deepEqual(launchLeftovers([]), []);
-});
-
-// Live, Safari's start page can come up about 3s after the launch, on the user's
-// display where a tiler makes room for it, so the sweep looks for a while.
-test("F3 a start page that comes up late is still closed, perch's own windows never", async () => {
-  const at = [[], [], [], [{ id: 7, urls: ["favorites://"] }, { id: 9, urls: ["about:blank"] }], [{ id: 9, urls: ["about:blank"] }]];
-  let tick = 0, clock = 0;
-  const closed = [];
-  await sweepLeftovers({
-    list: async () => at[Math.min(tick++, at.length - 1)],
-    close: async (ids) => { closed.push(...ids); },
-    sleep: async (ms) => { clock += ms; },
-    now: () => clock,
-    until: 8000,
-    own: () => ["9"],
-  });
-  assert.deepEqual(closed, [7]);
-  assert.ok(clock >= 8000, "the sweep looks until its deadline, since another start page can follow");
-});
-
-test("F3 a sweep that can't read Safari's windows keeps trying and closes nothing", async () => {
-  let clock = 0;
-  const closed = [];
-  await sweepLeftovers({
-    list: async () => { throw new Error("not answering yet"); },
-    close: async (ids) => { closed.push(...ids); },
-    sleep: async (ms) => { clock += ms; },
-    now: () => clock,
-    until: 2000,
-    own: () => [],
-  });
-  assert.deepEqual(closed, []);
-});
-
-test("F2 once perch's window is made in a Safari it started, the sweep runs knowing that window", async () => {
-  focus.granted = false;
-  const saf = safari([], { running: false });
-  install({ browsers: [chrome([userWin()]), saf], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
-  holder();
-  let swept = null;
-  loft.safari = { launch: async () => { saf.running = true; }, sweep: (own) => { swept = own(); } };
-  const { r, o } = await call("new_tab", { url: "https://job.test/", loft: true });
-  assert.equal(r.isError, undefined, JSON.stringify(o));
-  assert.ok(swept && swept.length === 1, `the sweep knows perch's window (${JSON.stringify(swept)})`);
-});
-
-// Safari has none of the user's sign-ins, so for a site a room is signed in to, the
-// handoff to Safari would leave a signed-out page that reads as "the loft can't do this".
-// Nothing opens, and the error names the room. With the grant the browser itself is used.
-test("F5 a site a room is signed in to is not handed to Safari: no_browser naming the room, nothing made", async () => {
-  mkdirSync(rooms.home, { recursive: true });
-  writeFileSync(join(rooms.home, "rooms.json"), JSON.stringify({ version: 1, rooms: { main: { name: "main", cdp: { host: "127.0.0.1", port: 1, token: "t" }, sites: [{ origin: "https://www.figma.com", url: "https://www.figma.com/files" }] } } }));
-  const WHY = /^error: no_browser: Google Chrome would have come to the front, and the user hasn't allowed focus, and Safari, which wouldn't, has none of the user's sign-ins; room:main is signed in to www\.figma\.com, so open it there: new_tab \{url, app:"room:main"\}$/;
-  for (const [app, spec, loftArg] of [["Google Chrome", chrome([userWin()]), true]]) {
-    focus.granted = false;
-    install({ browsers: [spec, safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: app }, { owner: "Safari" }] });
-    holder();
-    const { t } = await call("new_tab", { app, url: "https://www.figma.com/design/abc", loft: loftArg });
-    assert.match(t, WHY, app);
-    assert.deepEqual(made(), [], app);
-    // Another site still goes to Safari, with its note.
-    const { o } = await call("new_tab", { app, url: "https://job.test/", loft: true });
-    assert.equal(o.app, "Safari", app);
-  }
-  focus.granted = true;
-  install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
-  holder();
-  const { o } = await call("new_tab", { url: "https://www.figma.com/design/abc", loft: true });
-  assert.equal(o.app, "Google Chrome", "with the grant the user's own browser, and their sign-ins, take it");
-});
-
 // A hidden app's windows don't paint, the loft's included, so a hidden Safari is no
-// path: the call says so and names the next one (a room), and makes nothing.
-test("F4 a hidden Safari is no path for a loft window: no_browser, nothing made, the room named next", async () => {
+// path: the call says so and makes nothing.
+test("F4 a hidden Safari is no path for a loft window: no_browser, nothing made", async () => {
   focus.granted = false;
   install({ browsers: [chrome([userWin()]), safari([userWin("s")])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }, { owner: "Safari" }] });
   world.state.pids = { "com.apple.Safari": [4242] };
   world.state.hidden = [4242];
   holder();
-  let { t } = await call("new_tab", { url: "https://job.test/", loft: true });
-  assert.match(t, /^error: no_browser: Google Chrome would have come to the front, and the user hasn't allowed focus, and Safari, which wouldn't, is hidden \(Cmd-H\), so its window wouldn't paint/);
-  ({ t } = await call("new_tab", { app: "Safari", url: "https://job.test/", loft: true }));
+  let { t } = await call("new_tab", { app: "Safari", url: "https://job.test/", loft: true });
   assert.match(t, /^error: no_browser: Safari is hidden \(Cmd-H\), so its window on the loft wouldn't paint/);
   assert.deepEqual(made(), []);
 });

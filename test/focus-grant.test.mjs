@@ -162,3 +162,4 @@ test("A4 away is read from real input only: null events that reset the any-type 
   assert.equal(activates(), 1);
   world.state.anyIdleSecs = undefined;
 });
+

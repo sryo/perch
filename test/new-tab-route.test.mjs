@@ -24,8 +24,8 @@ const win = (p) => ({ id: 1, active: 0, tabs: [{ url: `https://${p}.test/`, titl
 
 let world, home, R, loftLog;
 const holder = () => writeFileSync(join(home, "holder.json"), JSON.stringify({ pid: process.pid, cmd: "osascript -l JavaScript holder.js", displayId: 77, ...RECT, started: "2026-11-09T10:00:00Z" }));
-function install({ safari = true } = {}) {
-  const browsers = [{ name: "Google Chrome", kind: "chrome", windows: [win("u")] }];
+function install({ safari = true, chrome = {} } = {}) {
+  const browsers = [{ name: "Google Chrome", kind: "chrome", windows: [win("u")], ...chrome }];
   if (safari) browsers.push({ name: "Safari", kind: "safari", windows: [win("s")] });
   world = makeWorld({ browsers, cg: [{ owner: "Terminal" }, ...browsers.map((b) => ({ owner: b.name }))] });
   world.state.displays = [LOFT_DISPLAY, SIZED];
@@ -62,21 +62,18 @@ beforeEach((t) => {
   loft.wins.clear();
   loft.owned.clear();
   loft.winLoft.clear();
-  loft.safari = { launch: async () => {} };
   install();
 });
 afterEach(() => { focus.granted = true; });
 
-test("with the loft up, the tab opens on it, in a browser that takes no focus", async () => {
+test("with the loft up, the tab opens on it, in the user's own browser with their sign-ins", async () => {
   holder();
   const { r, o } = await call({ url: "https://job.test/" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.deepEqual(Object.keys(o).sort(), ["app", "note", "routed", "tabId"]);
-  assert.equal(o.app, "Safari");
+  assert.equal(o.app, "Google Chrome");
   assert.equal(o.routed, "loft");
-  assert.match(o.tabId, /^safari:/);
-  assert.match(o.note, /hasn't allowed focus; Safari has its own sign-ins/);
-  assert.deepEqual(made(), ["Safari"]);
+  assert.deepEqual(made(), ["Google Chrome"]);
   assert.deepEqual(activations(), []);
   assert.deepEqual(loftRuns(), [], "the loft that is up is used");
 });
@@ -107,17 +104,14 @@ test("a room registered for the url's origin comes before the loft", async () =>
 // The loft would open it in Safari, which has none of the user's sign-ins: for a site a
 // room is signed in to, that page is a dead end, so nothing opens and the error says how
 // to get the room back.
-test("a registered room that is down is not replaced by a signed-out Safari window on the loft", async () => {
+test("a registered room that is down is followed by a loft window in the user's browser, which has their sign-ins", async () => {
   holder();
   useRooms({ rooms: { mail: { registeredSites: [{ origin: "https://mail.test" }] } }, down: ["mail"] });
   rooms.cli = "rooms";
-  const { r, t } = await call({ url: "https://mail.test/inbox" });
-  assert.equal(r.isError, true, t);
-  assert.match(t, /^error: needs_focus: .*No other place took it: room:mail \(room 'mail' is not up; start it: rooms up mail\); no loft \(Google Chrome would have come to the front, and the user hasn't allowed focus, and Safari, which wouldn't, has none of the user's sign-ins; room:mail is signed in to mail\.test, so open it there: new_tab \{url, app:"room:mail"\}\)/);
-  assert.deepEqual(made(), []);
-  // A site no room is signed in to still opens on the loft.
-  const other = await call({ url: "https://job.test/" });
-  assert.equal(other.o.routed, "loft");
+  const { r, o } = await call({ url: "https://mail.test/inbox" });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.equal(o.routed, "loft");
+  assert.deepEqual(made(), ["Google Chrome"]);
 });
 
 test("with no loft to be had, an http(s) url opens in a room", async () => {
@@ -169,13 +163,12 @@ test("a bad url is bad_url before any route", async () => {
 test("a loft that can't take the window is followed by a room", async () => {
   holder();
   useRooms({ rooms: { work: {} } });
-  // A hidden Safari paints nothing: no_browser, nothing made.
-  world.state.pids = { "com.apple.Safari": [4242] };
-  world.state.hidden = [4242];
+  // A window that won't sit on the loft is closed again: no_browser, nothing left.
+  install({ chrome: { makeBounds: false, boundsStuck: true } });
   const { r, o } = await call({ url: "https://job.test/" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
   assert.equal(o.routed, "room:work");
-  assert.deepEqual(made(), []);
+  assert.equal(world.tabsOf("Google Chrome", 0).length, 1, "nothing left in the user's browser");
 });
 
 test("with the grant, the tab opens in the user's browser as before", async () => {

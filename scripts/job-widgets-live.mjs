@@ -46,7 +46,7 @@ try {
     check(x.o && x.o.ok === true, `date rows: ${x.t}`);
     const snap = await call("accessibility_snapshot", { query: "Skills" });
     const ref = (/^(\S+) textbox "Type to Add Skills"/m.exec(snap.t) || [])[1];
-    await call("eval_js", { script: "rerenderSkills()" });
+    await call("eval_js", { script: "rerenderSkills()", world: "main" });
     x = await call("fill", { ref, text: "Figma" });
     const pat = (/label_pattern:("[^"]*")/.exec(x.t) || [])[1];
     check(!!pat, `stale ref names a label_pattern: ${x.t}`);

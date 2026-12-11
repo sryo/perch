@@ -27,7 +27,10 @@ When two goals conflict, the higher one wins.
    needs focus (`activate_tab`, `raise:true`) runs only once the user allowed it
    through their client's confirmation of the call or perch's one ask per
    session, and otherwise answers `needs_focus`. The background path or
-   a room comes first. A refused action is better than a stolen one.
+   a room comes first. A refused action is better than a stolen one, except
+   where the user chose a raise over no result: making the browser's own loft
+   window, whose raise perch gives back at once and says so. A tab the user must
+   act on is handed to them (`notify {tabId}`), never raised.
 2. **Correct outcomes, verified.** Report what actually happened on the page
    (readback, value checks, `trusted`/`hit`). `{ok:false}` beats a false `ok`.
 3. **As few agent turns as success needs.** Each call costs the model a turn,

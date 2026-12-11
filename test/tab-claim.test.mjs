@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { JXA_PRELUDE, DAEMONS, handleCall, roomsReset, tabClaims, tabClaimSweep } from "../server.js";
+import { JXA_PRELUDE, DAEMONS, handleCall, roomsReset, tabClaims, tabClaimSweep, deps } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
 import { tempDir } from "../scripts/temp-dirs.mjs";
 import { page } from "./helpers/page.mjs";
@@ -250,4 +250,29 @@ test("a loft tab's claim goes once idle, and the sweep never closes its tab", as
   assert.deepEqual(claimFiles(), []);
   assert.deepEqual(world.aeLog, []);
   assert.equal(urlsNow().length, 2);
+});
+
+test("H1 notify {tabId} gives the tab to the user: its claim goes, so no sweep ever closes it and any server can drive it", async () => {
+  const { r, o: tab } = await me("new_tab", { url: "https://captcha.test/" });
+  assert.equal(r.isError, undefined, JSON.stringify(tab));
+  assert.equal(claimFiles().length, 1);
+  const posted = [], post = deps.post;
+  deps.post = async (m) => { posted.push(m); };
+  let given;
+  try { ({ o: given } = await me("notify", { message: "Solve the CAPTCHA", tabId: tab.tabId })); } finally { deps.post = post; }
+  assert.deepEqual(posted, ["Solve the CAPTCHA"]);
+  assert.equal(given.handed, tab.tabId, JSON.stringify(given));
+  assert.deepEqual(claimFiles(), []);
+  await other.tabClaimSweep();
+  await tabClaimSweep();
+  assert.deepEqual(urlsNow(), ["https://user.test/", "https://captcha.test/"]);
+  await me("navigate", { url: "https://captcha.test/2", target: { tabId: tab.tabId } });
+  assert.deepEqual(claimFiles(), [], "using it later claims nothing either");
+  assert.equal((await on(other)("eval_js", { script: "return 2", target: { tabId: tab.tabId } })).o, 2);
+});
+
+test("H2 notify {tabId} on a room tab is bad_args: a room reaches the user through rooms view", async () => {
+  const { r, o } = await me("notify", { message: "x", tabId: "room:main:abc" });
+  assert.equal(r.isError, true);
+  assert.match(o, /^error: bad_args: a room tab reaches the user through rooms view/);
 });

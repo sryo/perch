@@ -20,10 +20,12 @@ The permissions, allowed once: macOS asks whether the app running your agent may
 
 Ask your agent for things in a tab you have open: "fill this application from my resume", "what does this page say about pricing?", "click through the signup and tell me what breaks".
 
+Tabs your agent opens and then leaves unused are closed for you. When a page needs you, like a check to prove you're human, your agent can open it in a tab handed to you instead: perch never closes that one.
+
 
 ## What it never does
 
-- Take your foreground. It never brings a window to the front, switches your tab or moves your cursor unless you allowed it when perch asked. It refuses an action rather than steal your screen.
+- Take your foreground. It never brings a window to the front, switches your tab or moves your cursor unless you allowed it when perch asked. It refuses an action rather than steal your screen. Two exceptions, both said in the result: a tab your agent hands you, and a hidden window your agent works in, which can flash your browser to the front for a moment before perch gives your screen back.
 - Report what didn't happen. It says what the page kept, like the text a field still holds or the option a menu picked, not what it sent.
 
 ## Works with

@@ -70,6 +70,12 @@ for (const kind of ["chrome", "safari"]) {
 }
 add("new_tab: default url and app by name", async (h) => { multi(h); await h.call("new_tab", { app: "safari" }); await h.call("new_tab", {}); });
 add("new_tab: bad_url", async (h) => { multi(h); await h.call("new_tab", { url: "javascript:alert(1)" }); });
+add("new_tab: a bad loft id is bad_args", async (h) => { multi(h); await h.call("new_tab", { url: "https://n.test/", loft: "A" }); });
+add("notify: hand a tab to the user", async (h) => {
+  h.install({ browsers: [chrome([{ id: 1, active: 0, tabs: tabsOf(2) }])], cg: [{ owner: "Terminal" }, { owner: CHROME }] });
+  const t = await h.call("new_tab", { url: "https://n.test/" });
+  await h.call("notify", { message: "Review and submit", tabId: t && t.tabId });
+});
 add("new_tab: browser raised warns", async (h) => {
   h.install({ browsers: [chrome([{ id: 1, active: 0, tabs: tabsOf(2) }], { selectOnCreate: true, raiseOnCreate: true })], cg: [{ owner: "Terminal" }, { owner: CHROME }] });
   await h.call("new_tab", { url: "about:blank" });

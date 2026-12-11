@@ -327,6 +327,78 @@
    "pageBytes": 0
   }
  ],
+ "new_tab: a bad loft id is bad_args": [
+  {
+   "call": [
+    "new_tab",
+    {
+     "url": "https://n.test/",
+     "loft": "A"
+    }
+   ],
+   "content": [
+    {
+     "type": "text",
+     "text": "error: bad_args: new_tab loft takes true, a loft id or WxH (an id: a letter, then a-z, 0-9 and -)"
+    }
+   ],
+   "isError": true,
+   "events": 0,
+   "ae": {},
+   "pageScripts": 0,
+   "pageBytes": 0
+  }
+ ],
+ "notify: hand a tab to the user": [
+  {
+   "call": [
+    "new_tab",
+    {
+     "url": "https://n.test/"
+    }
+   ],
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"app\":\"Google Chrome\",\"tabId\":\"chrome:new2\"}"
+    }
+   ],
+   "isError": false,
+   "events": 6,
+   "ae": {
+    "Google Chrome": [
+     "windows.minimized()(Google Chrome)",
+     "win.activeTabIndex()",
+     "tabs.id()",
+     "win.activeTabIndex()",
+     "tabs.id()",
+     "tab.execute"
+    ]
+   },
+   "pageScripts": 1,
+   "pageBytes": 40
+  },
+  {
+   "call": [
+    "notify",
+    {
+     "message": "Review and submit",
+     "tabId": "chrome:new2"
+    }
+   ],
+   "content": [
+    {
+     "type": "text",
+     "text": "error: Application.currentApplication is not a function"
+    }
+   ],
+   "isError": true,
+   "events": 0,
+   "ae": {},
+   "pageScripts": 0,
+   "pageBytes": 0
+  }
+ ],
  "new_tab: browser raised warns": [
   {
    "call": [

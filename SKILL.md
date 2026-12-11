@@ -67,7 +67,7 @@ No `ready`: complete. Values: JSON. Keys: `name` (HTML name), `type`, `value` (p
 | A login of its own, a phone, or a locked Mac | Room (below) |
 | They leave the Mac unlocked for you | Their tab, under `veil up --owner <pid>`; `raise`, `activate_tab` lock it |
 
-A loft window is yours, in their profile, or in Safari's (`note` says when). Locked Mac: a loft comes up, but trusted input fails there; use a room.
+A loft window is yours, in their profile. Locked Mac: a loft comes up, but trusted input fails there; use a room.
 
 ## Rooms
 

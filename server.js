@@ -3166,7 +3166,7 @@ function jxaRuntime(BROWSERS, HANG) {
       return false;
     } catch (e) { return true; }
   }
-  function loftWindow(a, name, kind, ap, P, away) {
+  function loftWindow(a, name, kind, ap, P, giveBack) {
     const R = loftRect(a.loft), B = { x: R.x, y: R.y, width: R.w, height: R.h };
     const own = ownedIds(name) || [];
     let before = [];
@@ -3214,8 +3214,8 @@ function jxaRuntime(BROWSERS, HANG) {
     const out = { app: name, tabId, loftWin: { id: wid, rect: R }, __pid: P.pid[name] != null ? P.pid[name] : regularPid(name) };
     if (P.front === name && userFront != null) { try { ap.windows.byId(userFront).index = 1; } catch (e) {} }
     else if (P.front !== name) {
-      // Chromium raises itself a moment after the make. With the user away, the
-      // app they left gets the front back before they return. The front process
+      // Chromium raises itself a moment after the make. Without the grant, the app
+      // the user was in gets the front back at once, said unless they're away. The front process
       // tells: the new window tops the window list without a raise, and a browser
       // whose only on-screen window is the loft's raises with the list unchanged.
       // The list, with perch's window counted as its own, only when that read fails.
@@ -3228,12 +3228,15 @@ function jxaRuntime(BROWSERS, HANG) {
         loftOwn = armed; try { return procs().front === name; } finally { loftOwn = own0; }
       };
       let raised = raisedNow();
-      for (let i = 0; away && !raised && i < 3; i++) { delay(0.1); raised = raisedNow(); }
-      if (raised && away && P.frontPid != null) {
+      for (let i = 0; giveBack && !raised && i < 3; i++) { delay(0.1); raised = raisedNow(); }
+      let gave = false;
+      if (raised && giveBack && P.frontPid != null) {
         try { appKit(); $.NSRunningApplication.runningApplicationWithProcessIdentifier(P.frontPid).activateWithOptions(0); } catch (e) {}
         for (let i = 0; raised && i < 5; i++) { raised = raisedNow(); if (raised) delay(0.1); }
+        gave = !raised;
       }
       if (raised) out.warning = "creating the window brought the browser to the front";
+      else if (gave && !userAway()) out.warning = "creating the window brought the browser to the front for a moment; perch gave the front back to the app the user was in";
     }
     return out;
   }
@@ -3642,30 +3645,17 @@ function jxaRuntime(BROWSERS, HANG) {
       let ap = app(name);
       if (!ap.running()) throw new Error("no_browser: " + name + " must already be running (new_tab never launches it)");
       if (a.loft) {
-        // The job goes on without the user: a browser that would come to the front
-        // making the window (Chromium, no grant) hands it to Safari, which makes one in the background. Node starts Safari
-        // first when it isn't running.
-        // With the user away, nobody sees Chromium come to the front, so it keeps
-        // the job and the user's sign-ins.
-        const away = a.loft.noFocus && kind !== "safari" && userAway();
-        const why = a.loft.noFocus && kind !== "safari" && !away ? name + " would have come to the front, and the user hasn't allowed focus" : null;
+        // Chromium keeps the window, and the user's sign-ins, even without the grant: live,
+        // every way to make its window raised it, and Safari's showed on the user's display
+        // signed out, so a raise given back at once beats both (GOALS.md goal 1).
+        const giveBack = a.loft.noFocus && kind !== "safari";
         // A hidden app's windows don't paint, the loft's included.
-        const hidden = function (n) {
-          try { appKit(); const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(BUNDLE[n]); for (let i = 0; i < Number(l.count); i++) if (l.objectAtIndex(i).isHidden) return true; } catch (e) {}
-          return false;
-        };
-        if (!why) {
-          if (kind === "safari" && hidden(name)) throw new Error("no_browser: Safari is hidden (Cmd-H), so its window on the loft wouldn't paint");
-          return loftWindow(a, name, kind, ap, P, away);
+        if (kind === "safari") {
+          let hid = false;
+          try { appKit(); const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(BUNDLE[name]); for (let i = 0; i < Number(l.count); i++) if (l.objectAtIndex(i).isHidden) hid = true; } catch (e) {}
+          if (hid) throw new Error("no_browser: Safari is hidden (Cmd-H), so its window on the loft wouldn't paint");
         }
-        // Safari has none of the user's sign-ins. For a site a room is signed in to,
-        // the room is the place: a signed-out page here reads as a dead end.
-        if (a.loft.room) throw new Error("no_browser: " + why + ", and Safari, which wouldn't, has none of the user's sign-ins; room:" + a.loft.room + " is signed in to " + a.loft.site + ", so open it there: new_tab {url, app:\"room:" + a.loft.room + "\"}");
-        if (!alive("Safari", P)) throw new Error("no_browser: needs Safari started: " + why);
-        if (hidden("Safari")) throw new Error("no_browser: " + why + ", and Safari, which wouldn't, is hidden (Cmd-H), so its window wouldn't paint");
-        const out = loftWindow(a, "Safari", "safari", app("Safari"), P);
-        out.note = "opened in Safari: " + why + "; Safari has its own sign-ins, so a page that needs the user's may ask to sign in";
-        return out;
+        return loftWindow(a, name, kind, ap, P, giveBack);
       }
       // The first window that isn't minimized: a tab made in a minimized one restores
       // it and brings the browser forward (live, Canary). The one bulk read also
@@ -3798,6 +3788,21 @@ function jxaRuntime(BROWSERS, HANG) {
         });
       });
       return out;
+    },
+    // A window handed to the user: onto the main display, inset from its corner and no
+    // bigger than it, behind the app in front. Setting bounds raises nothing.
+    loftHandOff(a) {
+      if (!alive(a.app)) return { moved: false };
+      let main = null;
+      try { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; main = { w: Number(f.size.width), h: Number(f.size.height) }; } catch (e) {}
+      if (!main) return { moved: false };
+      try {
+        const w = app(a.app).windows.byId(Number(a.id)), b = w.bounds();
+        const W = Math.min(b.width, main.w - 120), H = Math.min(b.height, main.h - 120);
+        w.bounds = { x: 60, y: 60, width: W, height: H };
+        const n = w.bounds();
+        return { moved: n.x >= 0 && n.y >= 0 && n.x + n.width <= main.w && n.y + n.height <= main.h };
+      } catch (e) { return { moved: false }; }
     },
     screenState() { return { locked: sessionLocked(), asleep: displayAsleep() }; },
     shotGeom(a) { return shotGeom(a); },
@@ -6269,47 +6274,7 @@ async function navigate(url, target, raise) {
 // {loft:"WxH"} makes one that size for that window alone (`owned`: its ids) with
 // this process as its owner, so the loft can't outlive perch, and removes it when
 // the window perch put there (`winLoft`: app NUL window id -> loft id) closes.
-export const loft = { wins: new Map(), rects: [], displays: [], ever: false, owned: new Set(), winLoft: new Map(), tabWin: new Map(),
-  // Safari is where a loft window goes when the agent's browser would need the user;
-  // started with AppleScript's `launch`: no activation and no run event, so Safari
-  // opens no start page (live: `open -g` opened one on the user's display, and
-  // after perch closed it another came up beside the loft window and stayed).
-  safari: {
-    launch: async () => {
-      await exec("osascript", ["-e", 'launch application "Safari"']);
-      let up = false;
-      for (let i = 0; i < 40 && !up; i++) { try { await exec("pgrep", ["-x", "Safari"]); up = true; } catch { await new Promise((r) => setTimeout(r, 250)); } }
-      if (!up) throw new Error("Safari did not start");
-    },
-    // Should a start page come up anyway, on the user's display (where a tiler
-    // makes room for it): perch started Safari, so it closes what the launch
-    // opened that shows nothing else. Restored windows with real tabs stay.
-    // Run once perch's own window is made, so `own` names it; not awaited.
-    sweep: (own) => sweepLeftovers({
-      list: async () => JSON.parse((await exec("osascript", ["-l", "JavaScript", "-e", 'const a = Application("Safari"); JSON.stringify(a.windows().filter((w) => w.visible()).map((w) => ({ id: w.id(), urls: w.tabs.url() })))'])).stdout),
-      close: (ids) => exec("osascript", ["-l", "JavaScript", "-e", `const a = Application("Safari"); ${JSON.stringify(ids)}.forEach((id) => { try { a.windows.byId(id).close(); } catch (e) {} })`]),
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      now: Date.now,
-      until: Date.now() + SWEEP_MS,
-      own,
-    }).catch(() => {}),
-  },
-};
-// Live, the start page can come up about 3s after the launch; a second can follow.
-const SWEEP_MS = 8000;
-// Looks every 250ms until `until`, closing each start-page window that isn't one of perch's own.
-export async function sweepLeftovers({ list, close, sleep, now, until, own }) {
-  while (now() < until) {
-    await sleep(250);
-    let wins;
-    try { wins = await list(); } catch { continue; }
-    const mine = own().map(String);
-    const ids = launchLeftovers(wins).filter((id) => !mine.includes(String(id)));
-    if (ids.length) await close(ids).catch(() => {});
-  }
-}
-// The windows a Safari launch opened that show only a start page.
-export const launchLeftovers = (wins) => wins.filter((w) => w.urls.length === 1 && /^(favorites:\/\/|topsites:\/\/|about:blank|)$/.test(w.urls[0] ?? "")).map((w) => w.id);
+export const loft = { wins: new Map(), rects: [], displays: [], ever: false, owned: new Set(), winLoft: new Map(), tabWin: new Map() };
 // An agent can't run `loft up`; a size is the call it can make.
 const LOFT_DOWN = "no_browser: the loft is down; ask for a size and perch makes one: new_tab {url, loft:\"1280x800\"}";
 // loft's ids are rooms' names: a letter first, so a WxH size is never one.
@@ -6435,28 +6400,17 @@ async function loftTab(url, app, from, label, onLoft) {
   let id = loftId(onLoft);
   if (id == null) throw new Error("bad_args: new_tab loft takes true, a loft id or WxH (an id: a letter, then a-z, 0-9 and -)");
   if (from != null || label != null || ROOM_APP.test(String(app))) throw new Error("bad_args: new_tab loft:true opens a browser window; it takes no from, label or room app");
-  const size = LOFT_SIZE.test(id) ? id : null;
+  let size = LOFT_SIZE.test(id) ? id : null;
   const at = url == null ? "about:blank" : checkUrl("new_tab", url);
+  // The default loft down: perch makes one of the routed size for this window, so the
+  // job never needs a window of the user's (which they may have minimized).
+  if (id === "default" && !loftHolder(id)) { size = ROUTE_LOFT; id = size; }
   if (size) id = await loftMake(size);
   const h = loftHolder(id);
   if (!h) throw new Error(id === "default" ? LOFT_DOWN : `no_browser: loft ${id} is down; make it with loft up WIDTHxHEIGHT --id ${id} (github.com/sryo/loft), then retry`);
   const req = { app: app || null, url: at, loft: { displayId: h.displayId, noFocus: !focus.granted } };
-  // The room signed in to the url's site, for the browser that would hand the window to Safari.
-  try {
-    const at = new URL(req.url), room = /^https?:$/.test(at.protocol) && Object.values(roomRegistry()).find((x) => (x.sites || []).some((s) => s.origin === at.origin));
-    if (room) Object.assign(req.loft, { room: room.name, site: at.host });
-  } catch {}
-  let r, launched = false;
-  try {
-    try { r = await rt("newTab", req); } catch (e) {
-      const m = /^no_browser: needs Safari started: (.*)$/.exec(e.message);
-      if (!m) throw e;
-      try { await loft.safari.launch(); launched = true; } catch (le) {
-        throw new Error(`no_browser: ${m[1].split(" would")[0]} would come to the front without the user's focus grant, and Safari, which wouldn't, could not be started (${le.message})`);
-      }
-      r = await rt("newTab", req);
-    }
-  } catch (e) { if (launched) loft.safari.sweep?.(() => []); if (size) await loftRelease(id); throw e; }
+  let r;
+  try { r = await rt("newTab", req); } catch (e) { if (size) await loftRelease(id); throw e; }
   const { loftWin, ...out } = r;
   if (size && loftWin) { loft.winLoft.set(`${out.app}\0${loftWin.id}`, id); out.loft = id; }
   if (loftWin) {
@@ -6470,7 +6424,6 @@ async function loftTab(url, app, from, label, onLoft) {
     if (!loft.displays.includes(h.displayId)) loft.displays.push(h.displayId);
     loft.ever = true;
   }
-  if (launched) loft.safari.sweep?.(() => [...(loft.wins.get("Safari") || [])]);
   return out;
 }
 
@@ -6566,7 +6519,14 @@ async function macAppearance() {
   try { return /^Dark/.test((await exec("defaults", ["read", "-g", "AppleInterfaceStyle"], { timeout: 2000 })).stdout) ? "dark" : "light"; }
   catch { return "light"; }
 }
-export const deps = { exec, dialogs: probeDialogs, appearance: macAppearance, notify: (a) => notify(a), grantee: responsibleApp };
+export const deps = { exec, dialogs: probeDialogs, appearance: macAppearance, notify: (a) => notify(a), grantee: responsibleApp,
+  post: (message, opts) => jxa(`
+    const app = Application.currentApplication();
+    app.includeStandardAdditions = true;
+    app.displayNotification(${JSON.stringify(message)}, ${JSON.stringify(opts)});
+    'ok';
+  `),
+};
 
 // The app macOS charges this process's privacy grants to: the first process up
 // the parent chain that runs from an .app bundle, named by the outermost bundle
@@ -11392,18 +11352,37 @@ async function consoleCapture(args = {}) {
 const consoleGens = new Map(), CONSOLE_GENS_MAX = 500;
 
 async function notify(args = {}) {
-  const { message, title = "perch", subtitle, sound = "Glass" } = args;
+  const { message, title = "perch", subtitle, sound = "Glass", tabId } = args;
   if (typeof message !== "string" || !message) throw new Error("bad_args: notify needs a `message` (a non-empty string)");
+  const given = tabId != null ? await handOff(tabId) : null;
   const opts = { withTitle: title };
   if (subtitle) opts.subtitle = subtitle;
   if (sound) opts.soundName = sound;
-  await jxa(`
-    const app = Application.currentApplication();
-    app.includeStandardAdditions = true;
-    app.displayNotification(${JSON.stringify(message)}, ${JSON.stringify(opts)});
-    'ok';
-  `);
-  return { ok: true };
+  await deps.post(message, opts);
+  return given ? { ok: true, ...given } : { ok: true };
+}
+
+// notify {tabId}: the tab is the user's from now on. Its claim goes, so no sweep closes
+// it; a loft window perch made for it leaves perch's lists, so neither the idle close
+// nor perch exiting touches it, and moves onto the user's display behind the app in
+// front (live, Canary: a bounds change raised nothing), its loft then let go.
+async function handOff(tabId) {
+  if (typeof tabId !== "string" || !tabId) throw new Error("bad_args: notify tabId is a handle from list_tabs or new_tab");
+  if (isRoomTab(tabId)) throw new Error("bad_args: a room tab reaches the user through rooms view; notify without tabId and name the command");
+  tabClaimSet(tabId, null);
+  const key = loft.tabWin.get(tabId);
+  if (!key) return { handed: tabId };
+  const [app, id] = key.split("\0");
+  let r = { moved: false };
+  try { r = await rt("loftHandOff", { app, id }); } catch {}
+  const ids = loft.wins.get(app);
+  if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
+  for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
+  loftIdle.used.delete(key);
+  const lid = loft.winLoft.get(key);
+  if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
+  loftIdleArm(0);
+  return { handed: tabId, moved: !!r.moved };
 }
 
 const MIME_BY_EXT = {
@@ -12193,7 +12172,7 @@ Targeting: pass \`target: {tabId}\` with a tabId from list_tabs or new_tab. With
 Elements: prefer \`ref\` (from accessibility_snapshot) over CSS \`selector\` over \`label_pattern\` (case-insensitive regex over label/aria-label/placeholder/name). Refs die on the next snapshot or navigation.
 {ok:false, error} is a normal outcome (no match, value didn't land): read it, don't retry blindly.
 Verify with the call's own result (ok, readback, form.left), not a screenshot; after fill {fields}, resend only the ok:false ones.
-Where: the user's logins, localhost, a set size or unseen painting: new_tab {url, loft:"1280x800"} (perch makes it, taking no focus); a login of its own, a phone or a locked Mac: a room. Neither: perch picks. Blocked: take the next path. None left: tell the user and propose a session to find one.
+Where: the user's logins, localhost, a set size or unseen painting: new_tab {url, loft:"1280x800"} (perch makes it; a raise is given back); a login of its own, a phone or a locked Mac: a room. Neither: perch picks. Blocked: take the next path. None left: tell the user and propose a session to find one.
 Errors start with a code: tab_not_visible (needs the tab its window shows: retry later, a room, new_tab {loft:true}, or activate_tab), stale_tab (re-run list_tabs), window_offscreen, no_browser, timeout, tab_not_scriptable (a browser-internal page; navigate first, with raise:true unless its window is in front), dialog_open (a JS dialog or leave-page prompt: press {dialog}), tab_held (another agent's tab), bad_url (only http(s), file or about:blank), bad_args (fix the call), needs_focus (focus needs the user's grant; nothing ran).`;
 
 // windowId and tabIndex still target (list_tabs rows without a tabId carry them) but stay unlisted.
@@ -12211,23 +12190,23 @@ const TOOLS = [
     titleContains: { type: "string" },
     limit: { type: "number", description: "Default 20." },
   }),
-  tool("new_tab", "Open an unselected tab in a running browser (default: the one in use); needs_focus without a grant: {app,tabId}.", {
-    url: { type: "string", description: "http(s) or file URL; default about:blank." },
+  tool("new_tab", "Open an unselected tab in a running browser (default: in use); needs_focus without a grant: {app,tabId}.", {
+    url: { type: "string", description: "http(s)/file; default about:blank." },
     app: { type: "string" },
     loft: { description: "Own window on an unseen loft: true, a loft id, or WxH" },
     from: { type: "string" },
     label: { type: "string", description: "Room: yours alone as room:<name>:<label>" },
   }),
-  tool("activate_tab", "Bring the target tab and its window to the front; needs_focus without a grant.", { target: TARGET }),
+  tool("activate_tab", "Front the target tab and its window; needs_focus without a grant.", { target: TARGET }),
   tool("close_tab", "Close this handle's tab; never a window's last, never moves focus.", { tabId: { type: "string" } }, ["tabId"]),
-  tool("navigate", "Load a URL in the target tab and wait for it to load. When the page can't start the load (not http(s), no page JS), it needs `raise:true` (needs_focus without a grant).", { url: { type: "string" }, raise: { type: "boolean" }, target: TARGET }, ["url"]),
+  tool("navigate", "Load a URL in the target tab and wait for the load. When the page can't start the load (not http(s), no page JS), it needs `raise:true` (needs_focus without a grant).", { url: { type: "string" }, raise: { type: "boolean" }, target: TARGET }, ["url"]),
   tool("eval_js", "Run JS in the tab as a function body or expression; `return` a value. `script_path` runs first.", {
     script: { type: "string" },
     script_path: { type: "string", description: "Local .js file." },
     awaitPromise: { type: "boolean", description: "Await async code." },
-    timeout: { type: "number", description: "ms to await, 1000 to 300000, default 30000." },
+    timeout: { type: "number", description: "ms to await, 1000-300000, default 30000." },
     ref: { type: "string", description: "Binds `el` to this ref." },
-    world: { type: "string", enum: ["main"], description: "Run in the page's own JS world (its globals); no ref." },
+    world: { type: "string", enum: ["main"], description: "The page's own JS world (its globals); no ref." },
     target: TARGET,
   }),
   tool("wait", "Wait for `selector` (and `readyState`), a truthy `expression` (returned as `value`), or `quiet`.", {
@@ -12244,7 +12223,7 @@ const TOOLS = [
     ref: REF,
     selector: SEL,
     raise: { type: "boolean" },
-    maxWidth: { type: "number", description: "Longest side, default 1568; 0 = full size." },
+    maxWidth: { type: "number", description: "Longest side, default 1568; 0: full" },
     format: { type: "string", enum: ["png", "jpeg"] },
     target: TARGET,
   }),
@@ -12268,8 +12247,9 @@ const TOOLS = [
     mode: { type: "string", enum: ["start", "read", "stop"], description: "Default read." },
     target: TARGET,
   }),
-  tool("notify", "Show a macOS notification (appears as Script Editor).", {
+  tool("notify", "macOS notification (shown as Script Editor).", {
     message: { type: "string" },
+    tabId: { type: "string", description: "Hand them this tab" },
     title: { type: "string" },
     subtitle: { type: "string" },
     sound: { type: "string", description: "Default Glass." },
@@ -12587,7 +12567,8 @@ function movesFocus(name, args) {
   if (roomArgs(args)) return false;
   // A down loft is refused before anything is sent, so there is nothing to ask for.
   // So is a bad loft id.
-  // A loft tab never asks either: without the grant it opens in Safari (loftTab).
+  // A loft tab never asks either: a raise making its window is given back at once
+  // (loftWindow), which the user chose over no window (GOALS.md goal 1).
   if (name === "new_tab" && args.loft != null && args.loft !== false) return false;
   if (name === "activate_tab" || args.raise === true) return true;
   return name === "new_tab" && !/^safari$/i.test(String(args.app || ""));
