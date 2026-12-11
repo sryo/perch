@@ -36,6 +36,8 @@ export const JUSTIFIED = {
   "click.download": "room tabs only, which the JXA golden world has none of; tested in test/room.test.mjs",
   "new_tab.from": "moves a browser tab into a room, which the JXA golden world has none of; tested in test/room.test.mjs",
   "new_tab.label": "claims a room tab, which the JXA golden world has none of; tested in test/room.test.mjs",
+  "new_tab.loft": "needs the loft CLI, which the lock harness doesn't fake; tested in test/loft.test.mjs",
+  "notify.tabId": "posts a notification, which the lock harness doesn't fake; tested in test/tab-claim.test.mjs H1 and test/loft.test.mjs S7",
   holder: "room list_tabs rows only; tested in test/room.test.mjs",
   mine: "room list_tabs rows only; tested in test/room.test.mjs",
 };
