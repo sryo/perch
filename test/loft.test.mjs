@@ -157,6 +157,28 @@ for (const failure of [false, true]) test("loft returns focus after " + (failure
   assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), [["activatePid", 200]]);
 });
 
+test("an interrupted focus check preserves the new loft handle", async () => {
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }] });
+  world.state.onDelay = () => { throw new Error("interrupted focus poll"); };
+  holder();
+  const { o } = await call("new_tab", { loft: true });
+  assert.ok(o.tabId);
+  assert.match(o.warning, /could not verify focus/);
+  assert.equal(made().length, 1);
+  assert.equal(loft.wins.size, 1);
+});
+
+test("a failed loft placement reports when the browser also kept focus", async () => {
+  install({ browsers: [chrome([userWin()], { raiseOnMake: true, makeBounds: false, boundsStuck: true })],
+    cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }] });
+  world.state.onActivatePid = () => false;
+  holder();
+  const { t } = await call("new_tab", { loft: true });
+  assert.match(t, /^error: no_browser: .*would not place.*brought the browser to the front/);
+  assert.doesNotMatch(t, /gave the front back/);
+  assert.equal(made().length, 1);
+});
+
 test("a third app taking focus is not a verified return and is never overridden", async () => {
   focus.granted = false;
   install({ browsers: [chrome([userWin()], { raiseOnMake: true })],

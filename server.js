@@ -3191,14 +3191,18 @@ function jxaRuntime(BROWSERS, HANG) {
     // A failed placement may already have raised the app.
     const prior = frontPid() || P.frontPid;
     const pid = P.pid[name] != null ? P.pid[name] : regularPid(name);
-    let out;
-    try {
-      out = loftWindow(a, name, kind, ap, R, B, before, pid);
-      return out;
-    } finally {
-      const warning = returnLoftFocus(name, kind, ap, P, prior, pid, userFront, out && out.loftWin.id, R);
-      if (warning && out) out.warning = warning;
+    // A focus check must never turn a completed make into a retry.
+    let out, failure, warning;
+    try { out = loftWindow(a, name, kind, ap, R, B, before, pid); }
+    catch (e) { failure = e; }
+    try { warning = returnLoftFocus(name, kind, ap, P, prior, pid, userFront, out && out.loftWin.id, R); }
+    catch (e) { warning = "could not verify focus after window creation"; }
+    if (!out) {
+      if (warning) throw new Error((failure && failure.message || String(failure)) + "; " + warning);
+      throw failure;
     }
+    if (warning) out.warning = warning;
+    return out;
   }
 
   function returnLoftFocus(name, kind, ap, P, prior, pid, userFront, wid, R) {
