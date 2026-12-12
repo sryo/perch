@@ -101,9 +101,6 @@ test("a room registered for the url's origin comes before the loft", async () =>
   assert.deepEqual(world.aeLog, []);
 });
 
-// The loft would open it in Safari, which has none of the user's sign-ins: for a site a
-// room is signed in to, that page is a dead end, so nothing opens and the error says how
-// to get the room back.
 test("a registered room that is down is followed by a loft window in the user's browser, which has their sign-ins", async () => {
   holder();
   useRooms({ rooms: { mail: { registeredSites: [{ origin: "https://mail.test" }] } }, down: ["mail"] });
@@ -124,7 +121,7 @@ test("with no loft to be had, an http(s) url opens in a room", async () => {
 
 test("a file, localhost or blank tab never goes to a room", async () => {
   useRooms({ rooms: { work: { registeredSites: [{ origin: "http://localhost:3000" }] } } });
-  for (const url of ["file:///tmp/p.html", "http://localhost:3000/", "http://127.0.0.1:8080/x", "http://[::1]/", "http://app.localhost/", "about:blank", undefined]) {
+  for (const url of ["file:///tmp/p.html", "http://localhost:3000/", "http://127.0.0.1:8080/x", "http://0.0.0.0:8080/x", "http://[::1]/", "http://app.localhost/", "about:blank", undefined]) {
     const { r, t } = await call({ url });
     assert.equal(r.isError, true, String(url));
     assert.match(t, /^error: needs_focus: /, String(url));
@@ -208,4 +205,13 @@ test("under a confirming client, a bare new_tab with no route left opens in the 
   assert.equal(o.app, "Google Chrome");
   assert.equal(focus.granted, false);
   await client.close();
+});
+
+test("a down registered route cannot substitute an unrelated room before the browser", async () => {
+  holder();
+  useRooms({ rooms: { mail: { registeredSites: [{ origin: "https://mail.test" }] }, unrelated: {} }, down: ["mail"] });
+  const { o } = await call({ url: "https://mail.test/inbox" });
+  assert.equal(o.routed, "loft");
+  assert.equal(o.app, "Google Chrome");
+  assert.equal(R.room("unrelated").connects, 0);
 });

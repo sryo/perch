@@ -6,7 +6,7 @@
 //   search:  new_tab {loft:"1280x800"}, three navigates, close_tab
 //   apply:   two jobs in sequence, each new_tab {loft:"1280x800"} then close_tab
 //   servers: two servers in sequence, each opening and closing one loft tab
-// node scripts/loft-flows.mjs [server.js] prints {search, apply, servers}.
+// node scripts/loft-flows.mjs [server.js] prints {search, apply, servers, focusFailures}.
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -48,11 +48,16 @@ function world(src) {
   process.env.LOFT_HOME = join(home, "loft");
   mkdirSync(process.env.LOFT_HOME, { recursive: true });
   const w = makeWorld({
-    browsers: [{ name: "Google Chrome", kind: "chrome", windows: [{ id: 1, active: 0, tabs: [{ url: "https://user.test/", title: "u", id: "u" }] }] }],
-    cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }],
+    browsers: [{ name: "Google Chrome", kind: "chrome", raiseOnMake: true, windows: [{ id: 1, active: 0, tabs: [{ url: "https://user.test/", title: "u", id: "u" }] }] }],
+    cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }],
   });
+  w.state.frontPid = 200;
   w.state.displays = [SIZED];
-  return { w, home, made: () => w.log.filter(([k]) => k === "makeWindow").length };
+  return { w, home, made: () => {
+    const makes = w.log.filter(([k]) => k === "makeWindow").length;
+    const returns = w.log.filter(([k, pid]) => k === "activatePid" && pid === 200).length;
+    return { makes, failed: Number(returns !== makes || w.state.frontPid !== 200) };
+  } };
 }
 
 const LOFT = "1280x800";
@@ -61,6 +66,7 @@ const FLOWS = {
     const { w, home, made } = world(src);
     const s = await server(src, w, home);
     w.run(s.m.JXA_PRELUDE); w.reset();
+    s.m.focus.granted = true; // A previous grant cannot leave this background flow in front.
     const t = await s.call("new_tab", { url: "https://jobs.test/search?q=1", loft: LOFT });
     for (const q of [2, 3, 4]) await s.call("navigate", { url: `https://jobs.test/search?q=${q}`, target: { tabId: t.tabId } });
     await s.call("close_tab", { tabId: t.tabId });
@@ -92,8 +98,12 @@ const FLOWS = {
 };
 
 export async function loftFlows(src = join(ROOT, "server.js")) {
-  const out = {};
-  for (const [k, f] of Object.entries(FLOWS)) out[k] = await f(resolve(src));
+  const out = { focusFailures: 0 };
+  for (const [k, f] of Object.entries(FLOWS)) {
+    const { makes, failed } = await f(resolve(src));
+    out[k] = makes;
+    out.focusFailures += failed;
+  }
   return out;
 }
 

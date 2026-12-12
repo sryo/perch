@@ -35,7 +35,7 @@ Treat its times as a floor, not a head-to-head.
 
 ## History
 
-All runs: macOS 27.2, Chrome Canary. Times are median ms.
+Times are median milliseconds. The September runs used Chrome Canary on macOS 27.2. The December run used a temporary Chromium room on macOS 27.3, two repetitions per operation.
 
 | Date | Tool | Rev | Fill 5 fields | Click + verify | Navigate | Read text | Snapshot | Eval | Screenshot | Navigate ok |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -44,6 +44,7 @@ All runs: macOS 27.2, Chrome Canary. Times are median ms.
 | 2026-09-27 | perch | 39bf181 | 1 call, 15 | 1 call, 51 | 151 | 17 | 17 | 17 | 151 | 100% |
 | 2026-09-28 | perch | a33de49 | 1 call, 12 | 1 call, 31 | 135 | | | | 83 | 100% |
 | 2026-09-27 | Claude in Chrome | | 6 calls, 73 | 3 calls, 164 | 89 | 59 | 66 | 2 | 143 | 100% |
+| 2026-12-12 | perch, room | 36d923f + local edits | 1 call, 8.4 | 1 call, 19.9 | 36.3 | 2.8 | 4.8 | 5.5 | 51.1 | 2/2 |
 
 - **5996fd3:** navigate no longer hangs, and `fill {fields}` and `click {readback}` do
   in one call what took 5 and 2. Most calls went from 3 to 5 Apple Events down to 1.

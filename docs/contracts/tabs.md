@@ -1,7 +1,9 @@
 # Tabs
 
-- **`list_tabs`** returns `{tabs, total, warning?}`; rows carry the full app name and a `tabId`.
-- **`new_tab`** returns `{app, tabId}`, defaults to the browser in use, needs a browser window, never `activate()`s, and puts back the tab a window showed. A raise anyway: `warning: "creating the tab brought the browser to the front"`. new-tab-restore.
-- **`activate_tab`** alone selects a tab and raises its window.
-- **Claims:** a tab perch opened is its server's; others get `tab_held`, rows `holder`/`mine`. Idle 1h: closed if untouched. `notify {tabId}` hands a tab to the user: claim gone, never swept or closed; its loft window moves onto their display, its loft gone; a `handoff` loft up holds it (`held`). tab-claim, loft S7.
-- **Desk:** closed/idle Chromium loft windows park for any perch; handle `~<n>`. loft D.
+- **`list_tabs`** returns `{tabs, total, warning?}`; rows: full app name, `tabId`.
+- **`new_tab`** returns `{app, tabId}`, uses the current window, never `activate()`s, restores its tab, warns on a raise. new-tab-restore.
+- **`activate_tab`** alone selects and raises.
+- **Claims:** others get `tab_held`, rows `holder`/`mine`; idle 1h: closed. `notify {tabId}` drops claim and sweep, moves a loft window to the user or an up `handoff` loft (`held`). tab-claim, loft S7.
+- **Desk:** Chromium loft windows park (`~<n>`); a lost reuse reply is `timeout`, never a second open. loft D.
+- **Loft raise:** uncertain make: `window_ambiguous`. Restore app or window only while ours holds focus. Warn if restoration fails.
+- **Rooms:** `from` and `label` pin the room. Public hosts require matching cookies on fallback.

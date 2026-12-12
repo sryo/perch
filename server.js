@@ -6,6 +6,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFile, stat, unlink } from "node:fs/promises";
 import { accessSync, constants as fsConstants, existsSync, readFileSync, readdirSync, realpathSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
+import { isIPv4 } from "node:net";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve as resolvePath } from "node:path";
@@ -3179,26 +3180,78 @@ function jxaRuntime(BROWSERS, HANG) {
       return false;
     } catch (e) { return true; }
   }
-  function loftWindow(a, name, kind, ap, P, giveBack) {
+  function openLoftWindow(a, name, kind, ap, P) {
     const R = loftRect(a.loft), B = { x: R.x, y: R.y, width: R.w, height: R.h };
     const own = ownedIds(name) || [];
-    let before = [];
+    let before;
     try { before = ap.windows.id(); } catch (e) {}
+    if (!Array.isArray(before)) throw new Error("no_browser: cannot list windows in " + name + "; no window made");
     const userFront = before.filter(function (id) { return own.indexOf(String(id)) < 0; })[0];
+    // A grant for another action never turns a background window into an activation.
+    // A failed placement may already have raised the app.
+    const prior = frontPid() || P.frontPid;
+    const pid = P.pid[name] != null ? P.pid[name] : regularPid(name);
+    let out;
+    try {
+      out = loftWindow(a, name, kind, ap, R, B, before, pid);
+      return out;
+    } finally {
+      const warning = returnLoftFocus(name, kind, ap, P, prior, pid, userFront, out && out.loftWin.id, R);
+      if (warning && out) out.warning = warning;
+    }
+  }
+
+  function returnLoftFocus(name, kind, ap, P, prior, pid, userFront, wid, R) {
+    if (P.front === name && prior === P.frontPid) {
+      if (userFront == null || wid == null) return;
+      try {
+        if (String(ap.windows.id()[0]) !== wid || (frontPid() || prior) !== prior) return;
+        ap.windows.byId(userFront).index = 1;
+        if (ap.windows.id()[0] === userFront) return;
+      } catch (e) {}
+      return "could not restore the original browser window";
+    }
+    // The loft can top the window list without owning the keyboard. Ignore it
+    // when the front process isn't available.
+    const own = loftOwn;
+    const current = function () {
+      const f = frontPid();
+      if (f != null) return f;
+      const wins = Object.assign({}, own && own.wins);
+      wins[name] = (wins[name] || []).concat([wid]);
+      loftOwn = { wins: wins, rects: ((own && own.rects) || []).concat([R]) };
+      try { const p = procs(); return p.front === name ? pid : p.frontPid === pid ? null : p.frontPid; } finally { loftOwn = own; }
+    };
+    const warning = "creating the window brought the browser to the front";
+    let now = current();
+    for (let i = 0; kind !== "safari" && now === prior && now !== pid && i < 3; i++) { delay(0.1); now = current(); }
+    if (now == null || now !== pid) return;
+    if (prior == null || prior === pid) return warning;
+    try {
+      appKit();
+      const previous = $.NSRunningApplication.runningApplicationWithProcessIdentifier(prior);
+      if (current() !== pid) return warning + "; focus changed before it could be returned";
+      previous.activateWithOptions(0);
+    } catch (e) {}
+    now = current();
+    for (let i = 0; now === pid && i < 5; i++) { delay(0.1); now = current(); }
+    if (now !== prior) return now === pid || now == null ? warning : warning + "; another app now has focus";
+    if (!userAway()) return warning + " for a moment; perch gave the front back to the app the user was in";
+  }
+
+  function loftWindow(a, name, kind, ap, R, B, before, pid) {
     // Live (Safari 26): `make new window` throws yet leaves a window with no tab,
     // which nothing pushed into ever shows, so Safari makes a document instead.
-    // A window a failed make left is closed, never reused.
-    let via = null;
-    const fresh = function () { try { return ap.windows.id().filter(function (id) { return before.indexOf(id) < 0; }); } catch (e) { return []; } };
-    if (kind !== "safari") { try { ap.Window({ bounds: B }).make(); via = "window"; } catch (e) {} }
-    if (!via) {
-      fresh().forEach(function (id) { try { ap.windows.byId(id).close(); } catch (e) {} });
-      try { before = ap.windows.id(); } catch (e) {}
-      if (kind === "safari") { try { ap.Document({ url: a.url }).make(); via = "document"; } catch (e) {} }
-    }
-    if (!via) throw new Error("no_browser: " + name + " could not make a window");
-    const raw = fresh()[0];
-    if (raw == null) throw new Error("no_browser: " + name + " made no window perch could find; retry");
+    const via = kind === "safari" ? "document" : "window";
+    let fresh;
+    try {
+      if (via === "document") ap.Document({ url: a.url }).make();
+      else ap.Window({ bounds: B }).make();
+      fresh = ap.windows.id().filter(function (id) { return before.indexOf(id) < 0; });
+    } catch (e) {}
+    // A concurrent window could be the user's. Never navigate or close a guess.
+    if (!fresh || fresh.length !== 1) throw new Error("window_ambiguous: " + name + " could not confirm a unique new window; check for an extra window");
+    const raw = fresh[0];
     const win = ap.windows.byId(raw), wid = String(raw);
     // Wholly on the loft, not just its center: a window hanging past the loft's
     // edge shows on the user's display.
@@ -3224,34 +3277,7 @@ function jxaRuntime(BROWSERS, HANG) {
     } else {
       tabId = handle(name, win.tabs.id()[0]);
     }
-    const out = { app: name, tabId, loftWin: { id: wid, rect: R }, __pid: P.pid[name] != null ? P.pid[name] : regularPid(name) };
-    if (P.front === name && userFront != null) { try { ap.windows.byId(userFront).index = 1; } catch (e) {} }
-    else if (P.front !== name) {
-      // Chromium raises itself a moment after the make. Without the grant, the app
-      // the user was in gets the front back at once, said unless they're away. The front process
-      // tells: the new window tops the window list without a raise, and a browser
-      // whose only on-screen window is the loft's raises with the list unchanged.
-      // The list, with perch's window counted as its own, only when that read fails.
-      const own0 = loftOwn, wins = Object.assign({}, own0 && own0.wins);
-      wins[name] = (wins[name] || []).concat([wid]);
-      const armed = { wins: wins, rects: ((own0 && own0.rects) || []).concat([R]) };
-      const raisedNow = function () {
-        const f = out.__pid != null ? frontPid() : null;
-        if (f != null) return f === out.__pid;
-        loftOwn = armed; try { return procs().front === name; } finally { loftOwn = own0; }
-      };
-      let raised = raisedNow();
-      for (let i = 0; giveBack && !raised && i < 3; i++) { delay(0.1); raised = raisedNow(); }
-      let gave = false;
-      if (raised && giveBack && P.frontPid != null) {
-        try { appKit(); $.NSRunningApplication.runningApplicationWithProcessIdentifier(P.frontPid).activateWithOptions(0); } catch (e) {}
-        for (let i = 0; raised && i < 5; i++) { raised = raisedNow(); if (raised) delay(0.1); }
-        gave = !raised;
-      }
-      if (raised) out.warning = "creating the window brought the browser to the front";
-      else if (gave && !userAway()) out.warning = "creating the window brought the browser to the front for a moment; perch gave the front back to the app the user was in";
-    }
-    return out;
+    return { app: name, tabId, loftWin: { id: wid, rect: R }, __pid: pid };
   }
 
   // The desk: a Chromium loft window perch is done with is parked on its loft, blank,
@@ -3691,14 +3717,13 @@ function jxaRuntime(BROWSERS, HANG) {
         // Chromium keeps the window, and the user's sign-ins, even without the grant: live,
         // every way to make its window raised it, and Safari's showed on the user's display
         // signed out, so a raise given back at once beats both (GOALS.md goal 1).
-        const giveBack = a.loft.noFocus && kind !== "safari";
         // A hidden app's windows don't paint, the loft's included.
         if (kind === "safari") {
           let hid = false;
           try { appKit(); const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(BUNDLE[name]); for (let i = 0; i < Number(l.count); i++) if (l.objectAtIndex(i).isHidden) hid = true; } catch (e) {}
           if (hid) throw new Error("no_browser: Safari is hidden (Cmd-H), so its window on the loft wouldn't paint");
         }
-        return loftWindow(a, name, kind, ap, P, giveBack);
+        return openLoftWindow(a, name, kind, ap, P);
       }
       // The first window that isn't minimized: a tab made in a minimized one restores
       // it and brings the browser forward (live, Canary). The one bulk read also
@@ -5440,19 +5465,19 @@ const roomShort = (mem) => !!mem && mem.availableMb < Math.min(1024, mem.totalMb
 function roomFallbackHost(url) {
   let h;
   try { h = new URL(url).hostname; } catch { return null; }
-  if (!h || /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(h) || /\.(local|localhost|test)$/.test(h)) return null;
+  if (!h || h === "localhost" || h === "[::1]" || /\.(local|localhost|test)$/.test(h)) return null;
+  if (isIPv4(h) && /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return null;
   return h;
 }
-// The up room with the most free memory, among those not short of it that hold cookies for
-// host's site (its last two labels), or any for a null host. Unknown memory ranks last.
+// A host-only cookie belongs to that host. A domain cookie also covers subdomains.
+// Sharing the last two labels (e.g. co.uk) says nothing about sharing a session.
 async function roomFallback(asked, host) {
-  const site = host && host.split(".").slice(-2).join(".");
-  const ours = (d) => { d = String(d).replace(/^\./, ""); return d === site || d.endsWith("." + site); };
+  const ours = (d) => host === d || (d.startsWith(".") && (host === d.slice(1) || host.endsWith(d)));
   const rows = await Promise.all(Object.keys(roomRegistry()).filter((n) => n !== asked).map(async (n) => {
     try {
       const conn = await roomConn(n), mem = await roomMemory(n);
       if (roomShort(mem)) return null;
-      if (site && !(await conn.send("Storage.getCookies", {})).cookies.some((c) => ours(c.domain))) return null;
+      if (host && !(await conn.send("Storage.getCookies", {})).cookies.some((c) => ours(c.domain))) return null;
       return { n, free: mem ? mem.availableMb : -1 };
     } catch { return null; }
   }));
@@ -5840,7 +5865,7 @@ const ROOM_FNS = {
     let name = asked, conn;
     try { conn = await roomConn(asked); }
     catch (e) {
-      if (!ROOM_NOT_UP.test(e.message)) throw e;
+      if (label || a.pinned || !ROOM_NOT_UP.test(e.message)) throw e;
       const host = roomFallbackHost(a.url);
       name = await roomFallback(asked, host);
       if (!name) throw Object.keys(roomRegistry()).length < 2 ? e : new Error(`${e.message}; ${host ? `no room that is up has ${host}'s cookies` : "no other room is up with memory to spare"}`);
@@ -6574,11 +6599,15 @@ async function deskCap() {
 }
 // A parked window of the size (or loft) asked for and the browser asked for, still as
 // it was left, loads the url from its page: no window made, so nothing raised.
+async function reuseWindow(app, url, windows) {
+  const cands = windows.map(({ app, id, raw, displayId }) => ({ app, id, raw, displayId }));
+  try { return await rt("loftReuse", { app: app || null, url, cands }); }
+  catch (e) { throw new Error("timeout: the loft tab may have loaded; check list_tabs before retrying (" + e.message + ")"); }
+}
 async function deskTake(want, app, url) {
   const cands = [...loft.parked.values()].filter((e) => e.want === want).reverse();
   if (!cands.length) return null;
-  let r;
-  try { r = await rt("loftReuse", { app: app || null, url, cands: cands.map(({ app, id, raw, displayId }) => ({ app, id, raw, displayId })) }); } catch { return null; }
+  const r = await reuseWindow(app, url, cands);
   if (r.bad.length) await loftCloseKeys(cands.filter((c) => r.bad.includes(c.id)).map((c) => `${c.app}\0${c.id}`));
   if (!r.hit) return null;
   const { loftWin, ...out } = r.hit, key = `${out.app}\0${loftWin.id}`, lid = loft.winLoft.get(key);
@@ -6736,9 +6765,15 @@ async function deskAdopt(want, app, url) {
     const prior = loft.gens.get(w.base);
     loft.gens.set(w.base, Math.max(prior || 0, w.gen || 0));
     loft.ever = true;
-    let r = null;
-    try { r = await rt("loftReuse", { app: app || null, url, cands: [{ app: w.app, id: w.id, raw: w.raw, displayId: w.displayId }] }); } catch {}
-    if (r && r.hit) {
+    let r;
+    try { r = await reuseWindow(app, url, [w]); }
+    finally {
+      if (!r || !r.hit) {
+        if (prior == null) loft.gens.delete(w.base);
+        if (!r || !r.bad.length) await deskChange((d) => { for (const x of d.wins) if (sameWin(x, w) && x.pid === process.pid) x.pid = null; });
+      }
+    }
+    if (r.hit) {
       const { loftWin, ...out } = r.hit, key = `${out.app}\0${loftWin.id}`;
       if (!loft.wins.has(out.app)) loft.wins.set(out.app, new Set());
       loft.wins.get(out.app).add(loftWin.id);
@@ -6752,8 +6787,7 @@ async function deskAdopt(want, app, url) {
       out.note = loftIdleNote(out.loft);
       return out;
     }
-    if (prior == null) loft.gens.delete(w.base);
-    if (r && !r.bad.length) { await deskChange((d) => { for (const x of d.wins) if (sameWin(x, w)) x.pid = null; }); return null; }
+    if (!r.bad.length) return null;
     await deskChange((d) => { d.wins = d.wins.filter((x) => !sameWin(x, w)); });
     await deskClose([w]);
   }
@@ -6818,7 +6852,7 @@ async function loftTab(url, app, from, label, onLoft) {
   if (size) id = await loftMake(size);
   const h = loftHolder(id);
   if (!h) throw new Error(id === "default" ? LOFT_DOWN : `no_browser: loft ${id} is down; make it with loft up WIDTHxHEIGHT --id ${id} (github.com/sryo/loft), then retry`);
-  const req = { app: app || null, url: at, loft: { displayId: h.displayId, noFocus: !focus.granted } };
+  const req = { app: app || null, url: at, loft: { displayId: h.displayId } };
   let r;
   try { r = await rt("newTab", req); } catch (e) { if (size) await loftRelease(id); throw e; }
   const { loftWin, ...out } = r;
@@ -6878,10 +6912,11 @@ async function newTab(url, app, from, label, onLoft) {
 async function moveToRoom(from, app, label) {
   if (!ROOM_APP.exec(String(app))?.[1]) throw new Error("bad_args: new_tab `from` takes app:\"room:<name>\"");
   if (isRoomTab(from)) throw new Error("bad_args: new_tab `from` is a browser tab, not a room tab");
-  const row = (await listTabs({ limit: 1e4 })).tabs.find((t) => t.tabId === from);
+  const source = BROWSERS.find((b) => b.key === String(from).split(":")[0]);
+  const row = source && (await listTabs({ app: source.app, limit: 1e4 })).tabs.find((t) => t.tabId === from);
   if (!row) throw new Error(`stale_tab: ${from} is gone; re-run list_tabs`);
   const url = checkUrl("new_tab", row.url);
-  const tab = await rt("newTab", { app, url: "about:blank", label });
+  const tab = await rt("newTab", { app, url: "about:blank", label, pinned: true });
   const nav = await navigate(url, { tabId: tab.tabId });
   return { ...nav, ...tab, from };
 }
@@ -13036,7 +13071,7 @@ const needsFocus = (name, args = {}, tried) => new Error(`needs_focus: ${name} w
 // caller's own choice of place and keep needs_focus. Calls on an existing tab
 // are never moved: their refs, form progress and session live in that document.
 const routable = (name, args) => name === "new_tab" && args.app == null && args.loft == null && args.from == null && args.label == null;
-const ROUTE_LOCAL = /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
+const ROUTE_LOCAL = /^(0\.0\.0\.0|localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
 const ROUTE_LOFT = "1280x800";
 async function routedTab(args, last) {
   const url = args.url == null ? "about:blank" : checkUrl("new_tab", args.url);
@@ -13055,7 +13090,7 @@ async function routedTab(args, last) {
       return null;
     }
   };
-  const room = (r) => attempt(`room:${r.name}`, async () => ({ ...(await rt("newTab", { app: `room:${r.name}`, url })), routed: `room:${r.name}`, note: `opened in room:${r.name}: the user hasn't allowed focus; the room has its own sign-ins` }));
+  const room = (r) => attempt(`room:${r.name}`, async () => ({ ...(await rt("newTab", { app: `room:${r.name}`, url, pinned: true })), routed: `room:${r.name}`, note: `opened in room:${r.name}: the user hasn't allowed focus; the room has its own sign-ins` }));
   for (const r of reg.filter(signedIn)) { const o = await room(r); if (o) return o; }
   const o = await attempt("no loft", async () => {
     const t = await loftTab(url, null, null, null, loftHolder() ? true : ROUTE_LOFT);

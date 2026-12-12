@@ -146,10 +146,29 @@ test("R1 a window whose center is on the loft but hangs onto the user's display 
   assert.deepEqual([w.x, w.y, w.w, w.h], [4000, 0, 1440, 900]);
 });
 
-// The agent does its job without interrupting the user: a browser that would come
-// to the front making the window (Chromium) isn't asked for the focus grant; the
-// window opens in Safari instead, which makes one without taking focus, started in
-// the background when it isn't running. The result says so: Safari has its own logins.
+// A loft always gives back focus, even after a grant for another call.
+for (const failure of [false, true]) test("loft returns focus after " + (failure ? "failed placement" : "a prior focus grant"), async () => {
+  focus.granted = !failure;
+  install({ browsers: [chrome([userWin()], { raiseOnMake: true, makeBounds: !failure, boundsStuck: failure })],
+    cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }] });
+  holder();
+  const { r } = await call("new_tab", { loft: true });
+  assert.equal(!!r.isError, failure);
+  assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), [["activatePid", 200]]);
+});
+
+test("a third app taking focus is not a verified return and is never overridden", async () => {
+  focus.granted = false;
+  install({ browsers: [chrome([userWin()], { raiseOnMake: true })],
+    cg: [{ owner: "Terminal", pid: 200 }, { owner: "Google Chrome", pid: 300 }, { owner: "Mail", pid: 400 }] });
+  world.state.onActivatePid = () => { world.state.frontPid = 400; return false; };
+  holder();
+  const { o } = await call("new_tab", { loft: true });
+  assert.match(o.warning, /another app/);
+  assert.equal(world.state.frontPid, 400);
+  assert.deepEqual(world.log.filter(([k]) => k === "activatePid"), [["activatePid", 200]]);
+});
+
 test("F1 without the focus grant and with the user at the Mac, the loft window still opens in their Chromium browser, with their sign-ins; a raise is given back at once and said", async () => {
   // Live (Canary, 2026-12-11): every outside way to make a Chromium tab or window
   // raised it, and Safari's windows showed on the user's display with none of their
@@ -243,6 +262,35 @@ test("A2 a user watching a video is present however long the input was quiet; an
   ({ o } = await call("new_tab", { url: "https://job2.test/", loft: true }));
   assert.equal(o.app, "Google Chrome", JSON.stringify(o));
   assert.equal(o.warning, undefined, "away: not said");
+});
+
+for (const mode of ["idsFail", "concurrentWindow", "makeThrows"]) test("loft refuses uncertain window ownership: " + mode, async () => {
+  const other = { ...userWin("other"), id: 2 };
+  install({ browsers: [chrome([userWin()], mode === "idsFail" ? { idsFail: true } :
+    { concurrentWindow: other, makeThrows: mode === "makeThrows" })], cg: [{ owner: "Google Chrome" }] });
+  holder();
+  const { t } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.match(t, mode === "idsFail" ? /^error: no_browser:/ : /^error: window_ambiguous:/);
+  if (mode === "idsFail") assert.equal(made().length, 0);
+  else assert.equal(other.tabs[0].url, "https://other.test/");
+  assert.equal(world.log.some(([k]) => k === "closeWindow"), false);
+  assert.equal(loft.wins.size, 0);
+});
+
+test("loft leaves a newly chosen window of the same browser in front", async () => {
+  install({ browsers: [chrome([userWin(), { ...userWin("other"), id: 2 }], { switchOnMake: true })], cg: [{ owner: "Google Chrome" }] });
+  holder();
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.ok(o.tabId);
+  assert.equal(world.winSpec("Google Chrome", 0).id, 2);
+  assert.equal(world.counts["win.index="], undefined);
+});
+
+test("loft reports when the browser ignores restoring the original window", async () => {
+  install({ browsers: [chrome([userWin()], { indexStuck: true })], cg: [{ owner: "Google Chrome" }] });
+  holder();
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.match(o.warning ?? "", /could not restore/);
 });
 
 test("R1 the browser in front gets the user's window back in front of the loft window", async () => {
@@ -1028,4 +1076,24 @@ test("D15 at macOS's display limit, parked desk windows (which hold displays) cl
   assert.deepEqual(closedWins(), [901]);
   assert.deepEqual(runs().filter((l) => /^up 390x844/.test(l)).map((l) => /--wait (\d+)/.exec(l)[1]), ["0", "60"]);
   assert.deepEqual(desk(), []);
+});
+
+for (const adopted of [false, true]) test("lost loft reuse reply never opens a second window, adopted=" + adopted, async () => {
+  sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [SIZED] });
+  const args = { loft: "1280x800", url: "https://one.test/" };
+  const a = await call("new_tab", args);
+  await call("close_tab", { tabId: a.o.tabId });
+  if (adopted) { await loftShutdown(); nextServer(); }
+  world.reset();
+  DAEMONS.fast = { async run(script, ...rest) {
+    const result = await world.daemon.run(script, ...rest);
+    if (script.includes("loftReuse(")) throw new Error("timeout: lost reply");
+    return result;
+  } };
+  const b = await call("new_tab", { ...args, url: "https://two.test/" });
+  assert.match(b.t, /^error: timeout: /);
+  assert.deepEqual(made(), []);
+  assert.equal(deskTab().page.url, "https://two.test/");
+  if (adopted) assert.equal(desk()[0].pid, null);
 });

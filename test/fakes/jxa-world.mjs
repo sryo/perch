@@ -271,6 +271,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
     // Raising a window reorders the app's window list, like the real `index = 1`.
     Object.defineProperty(win, "index", { set: (v) => {
       bump("win.index=", b.name);
+      if (b.indexStuck) return;
       spec.raised = v === 1;
       if (v === 1) { const all = winsByApp[b.name]; all.splice(all.indexOf(w), 1); all.unshift(w); }
     } });
@@ -378,6 +379,9 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       wins.unshift(makeWindow(spec, b));
       log.push(["makeWindow", b.name, via, JSON.parse(JSON.stringify(props))]);
       if (b.raiseOnMake) raiseApp(b.name);
+      if (b.concurrentWindow) wins.unshift(makeWindow(b.concurrentWindow, b));
+      if (b.makeThrows) throw new Error("lost make reply");
+      if (b.switchOnMake) wins.unshift(wins.pop());
       // b.newOnTop: the new window tops the window list (live, Canary, on a loft)
       // while the app stays behind.
       // b.raiseUnseen: that, and the app comes to the front all the same (live,
@@ -395,7 +399,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
           return specifier(() => wins[Number(k)] && wins[Number(k)].win);
         }
         if (k === "byId") return (id) => specifier(() => { const w = wins.find((x) => String(x.spec.id) === String(id)); return w && w.win; });
-        if (k === "id") return () => { bump(`windows.id()(${b.name})`, b.name); return wins.map((w) => w.spec.id); };
+        if (k === "id") return () => { bump(`windows.id()(${b.name})`, b.name); if (b.idsFail) throw new Error("no ids"); return wins.map((w) => w.spec.id); };
         // A window spec's `minimized: true`; Safari names the property miniaturized.
         if (k === (b.kind === "safari" ? "miniaturized" : "minimized")) return () => { bump(`windows.${k}()(${b.name})`, b.name); return wins.map((w) => !!w.spec.minimized); };
         if (k === "name") return () => { bump(`windows.name()(${b.name})`, b.name); return wins.map((w) => w.spec.name ?? (w.tabs[w.spec.active]?.spec.title || "")); };
@@ -732,6 +736,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
         const x = (state.twins || []).find((y) => y.pid === pid);
         return { isNil: () => false, activationPolicy: x ? x.policy ?? 2 : 0, activateWithOptions: () => {
           log.push(["activatePid", pid]);
+          if (state.onActivatePid) return state.onActivatePid(pid);
           if (state.frontPid != null) state.frontPid = pid;
           const i = cgEntries.findIndex((e) => (e.pid ?? 100) === pid);
           if (i > 0) cgEntries.unshift(cgEntries.splice(i, 1)[0]);

@@ -551,6 +551,9 @@ test("new_tab {from} reopens a browser tab's URL in a room", async () => {
   assert.match(await fails("new_tab", { from, app: "canary" }), /takes app:"room:<name>"/);
   const moved = await call("new_tab", { from, app: "room:work", label: "moved" });
   assert.deepEqual([moved.tabId, moved.url], ["room:work:moved", "https://a.test/x"]);
+  use({ rooms: { work: {}, other: {} }, down: ["work"] });
+  assert.match(await fails("new_tab", { from, app: "room:work" }), /^error: no_browser:/);
+  assert.equal(R.room("other").connects, 0);
   assert.match(await fails("new_tab", { app: "canary", label: "x" }), /bad_args: new_tab label claims a room tab/);
 });
 

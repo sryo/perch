@@ -83,3 +83,26 @@ test("R3 two agents falling back at once each get their own tab", async () => {
   assert.equal(b.app, "room:figma");
   assert.notEqual(a.tabId, b.tabId);
 });
+
+test("a label belongs to its named room even when a different room has cookies", async () => {
+  use({ rooms: { quadra: {}, figma: { cookies: FIGMA } }, down: ["quadra"] });
+  assert.match(await fails("new_tab", { app: "room:quadra", label: "design", url: FILE }), /^error: no_browser:/);
+  assert.equal(R.room("figma").connects, 0);
+});
+
+test("public hosts with a local-looking prefix still need matching cookies", async () => {
+  for (const host of ["localhost.example.com", "10.example.com", "192.168.example.com"]) {
+    use({ rooms: { offline: {}, other: { cookies: [] } }, down: ["offline"] });
+    assert.match(await fails("new_tab", { app: "room:offline", url: "https://" + host }), /^error: no_browser:/);
+  }
+});
+
+test("same public suffix or sibling host is not evidence of a session for the requested host", async () => {
+  for (const domain of [".other.co.uk", "jobs.example.co.uk"]) {
+    use({ rooms: { offline: {}, other: { cookies: [{ domain, name: "test", value: "x" }] } }, down: ["offline"] });
+    assert.match(await fails("new_tab", { app: "room:offline", url: "https://design.example.co.uk/a" }), /^error: no_browser:/);
+    assert.equal(R.room("other").targets.size, 1);
+  }
+  use({ rooms: { offline: {}, match: { cookies: [{ domain: ".example.co.uk", name: "test", value: "x" }] } }, down: ["offline"] });
+  assert.equal((await call("new_tab", { app: "room:offline", url: "https://design.example.co.uk/a" })).app, "room:match");
+});

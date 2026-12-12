@@ -68,8 +68,14 @@ export function fiumRun({ results, samples, bytes = {}, lock, loft = {} }) {
     metrics[`lock events ${tool}`] = { dir: "lower", kind: "count", samples: [t.ev] };
     metrics[`lock result bytes ${tool}`] = { dir: "lower", kind: "bytes", samples: [t.bytes] };
   }
-  for (const [flow, n] of Object.entries(loft)) metrics[`loft window makes ${flow}`] = { dir: "lower", kind: "count", samples: [n] };
-  return { metrics, limits: { "schema chars": SCHEMA_BUDGET } };
+  const limits = { "schema chars": SCHEMA_BUDGET };
+  const { focusFailures, ...makes } = loft;
+  if (focusFailures != null) {
+    metrics["loft focus failures"] = { dir: "lower", kind: "quality", samples: [focusFailures] };
+    limits["loft focus failures"] = 0;
+  }
+  for (const [flow, n] of Object.entries(makes)) metrics[`loft window makes ${flow}`] = { dir: "lower", kind: "count", samples: [n] };
+  return { metrics, limits };
 }
 
 // The summary baseline's live rows in fium's format: one sample (its p50) per
@@ -169,12 +175,14 @@ const pct = (xs, p) => xs.slice().sort((a, b) => a - b)[Math.min(xs.length - 1, 
 
 async function main() {
   const { runs: RUNS, out: OUT, compare: COMPARE, app: APP, tab: TAB, navigate, fium: FIUM, offline: OFFLINE, noise: NOISE } = parseArgs(process.argv.slice(2));
+  const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
+  const stamp = FIUM && { commit: git("rev-parse", "HEAD"), dirty: !!git("status", "--porcelain") };
   if (OFFLINE) {
     if (!FIUM) throw new Error("--offline writes only the fium run; pass --fium <out.json>");
     const client = await connect({ timeoutMs: 60000 });
     let chars;
     try { chars = JSON.stringify((await client.rpc("tools/list", {})).result.tools).length; } finally { client.close(); }
-    return writeFium(FIUM, { results: { schema: { chars } }, samples: {} });
+    return writeFium(FIUM, stamp, { results: { schema: { chars } }, samples: {} });
   }
   const html = await readFile(resolve(ROOT, FIXTURE_FILE));
   const fixture = { file: FIXTURE_FILE, sha256: fixtureHash(html) };
@@ -265,7 +273,7 @@ async function main() {
     await mkdir(dirname(p), { recursive: true });
     await writeFile(p, JSON.stringify(report, null, 2) + "\n");
   }
-  if (FIUM) await writeFium(FIUM, { results, samples, bytes: byteSamples });
+  if (FIUM) await writeFium(FIUM, stamp, { results, samples, bytes: byteSamples });
   // --noise <file>: this run is an A/A against bench/fium-live-baseline.json (same
   // code); `fium noise` turns its spread into the noise later compares allow.
   if (NOISE) {
@@ -279,14 +287,14 @@ async function main() {
   if (baseline?.results) console.log("\n" + compareLines(baseline, report).join("\n"));
 }
 
-async function writeFium(out, { results, samples, bytes }) {
+async function writeFium(out, stamp, { results, samples, bytes }) {
   const src = await readFile(resolve(ROOT, "server.js"), "utf8");
   const lock = lockTotals(recordLock(src, ROOT, resolve(tmpdir(), `perch-bench-lock-${process.pid}`)));
   // Window makes per agent flow (each raises Chromium for a moment), in a process of its own.
   const loft = JSON.parse(execFileSync(process.execPath, [resolve(ROOT, "scripts/loft-flows.mjs")], { encoding: "utf8" }));
   const p = resolve(ROOT, out);
   await mkdir(dirname(p), { recursive: true });
-  await writeFile(p, JSON.stringify(fiumRun({ results, samples, bytes, lock, loft }), null, 2) + "\n");
+  await writeFile(p, JSON.stringify({ ...stamp, ...fiumRun({ results, samples, bytes, lock, loft }) }, null, 2) + "\n");
   console.log(`fium run: ${out}`);
 }
 

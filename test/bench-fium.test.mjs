@@ -85,7 +85,14 @@ test("loft window makes per flow are count metrics", () => {
 
 test("loft-flows runs each flow and counts at least one window make", async () => {
   const { loftFlows } = await import("../scripts/loft-flows.mjs");
-  const n = await loftFlows();
+  const { focusFailures, ...n } = await loftFlows();
+  assert.equal(focusFailures, 0);
   assert.deepEqual(Object.keys(n), ["search", "apply", "servers"]);
   for (const v of Object.values(n)) assert.ok(v >= 1, JSON.stringify(n));
+});
+
+test("a single lost return in any flow blocks the offline bench", () => {
+  const run = fiumRun({ results: {}, samples: {}, lock: {}, loft: { focusFailures: 1 } });
+  assert.deepEqual(run.metrics["loft focus failures"], { dir: "lower", kind: "quality", samples: [1] });
+  assert.equal(run.limits["loft focus failures"], 0);
 });
