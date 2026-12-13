@@ -366,6 +366,9 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
     function makeWin(via, props) {
       bump(`make ${via}`, b.name);
       if (via === "document" && b.kind !== "safari") throw new Error("Can't make class " + via + ".");
+      // state.beforeMake(wins, b): the app's window list changes (the user brings
+      // another window forward, or closes one) just as the make arrives.
+      if (state.beforeMake) state.beforeMake(wins, b);
       const id = 900 + (state.made = (state.made || 0) + 1);
       if (via === "window" && b.kind === "safari") {
         const g = props.bounds || { x: 0, y: 0, width: 800, height: 600 };

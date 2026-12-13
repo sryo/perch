@@ -3182,11 +3182,9 @@ function jxaRuntime(BROWSERS, HANG) {
   }
   function openLoftWindow(a, name, kind, ap, P) {
     const R = loftRect(a.loft), B = { x: R.x, y: R.y, width: R.w, height: R.h };
-    const own = ownedIds(name) || [];
     let before;
     try { before = ap.windows.id(); } catch (e) {}
     if (!Array.isArray(before)) throw new Error("no_browser: cannot list windows in " + name + "; no window made");
-    const userFront = before.filter(function (id) { return own.indexOf(String(id)) < 0; })[0];
     // A grant for another action never turns a background window into an activation.
     // A failed placement may already have raised the app.
     const prior = frontPid() || P.frontPid;
@@ -3195,7 +3193,7 @@ function jxaRuntime(BROWSERS, HANG) {
     let out, failure, warning;
     try { out = loftWindow(a, name, kind, ap, R, B, before, pid); }
     catch (e) { failure = e; }
-    try { warning = returnLoftFocus(name, kind, ap, P, prior, pid, userFront, out && out.loftWin.id, R); }
+    try { warning = returnLoftFocus(name, kind, ap, P, prior, pid, before, out && out.loftWin.id, R); }
     catch (e) { warning = "could not verify focus after window creation"; }
     if (!out) {
       if (warning) throw new Error((failure && failure.message || String(failure)) + "; " + warning);
@@ -3205,11 +3203,23 @@ function jxaRuntime(BROWSERS, HANG) {
     return out;
   }
 
-  function returnLoftFocus(name, kind, ap, P, prior, pid, userFront, wid, R) {
+  function returnLoftFocus(name, kind, ap, P, prior, pid, before, wid, R) {
     if (P.front === name && prior === P.frontPid) {
-      if (userFront == null || wid == null) return;
+      if (wid == null) return;
+      const own = ownedIds(name) || [];
+      const user = function (id) { return own.indexOf(String(id)) < 0; };
+      const users = before.filter(user);
+      if (!users.length) return;
       try {
-        if (String(ap.windows.id()[0]) !== wid || (frontPid() || prior) !== prior) return;
+        const current = ap.windows.id();
+        if (String(current[0]) !== wid) return;
+        // A switch just before make moves one known user window ahead of the
+        // others. Never promote a replacement if the inventory also changed.
+        const order = current.slice(1).filter(user), userFront = order[0];
+        const rest = users.filter(function (id) { return id !== userFront; });
+        if (order.length !== users.length || rest.length !== users.length - 1 ||
+            rest.some(function (id, i) { return id !== order[i + 1]; })) return "could not verify the user's window after creation";
+        if ((frontPid() || prior) !== prior) return;
         ap.windows.byId(userFront).index = 1;
         if (ap.windows.id()[0] === userFront) return;
       } catch (e) {}

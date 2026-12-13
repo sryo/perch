@@ -308,6 +308,53 @@ test("loft leaves a newly chosen window of the same browser in front", async () 
   assert.equal(world.counts["win.index="], undefined);
 });
 
+for (const moved of [false, true]) test("loft keeps the user's latest window in front when it moved ahead just before the make" + (moved ? "" : " (control)"), async () => {
+  install({ browsers: [chrome([userWin(), { ...userWin("other"), id: 2 }])], cg: [{ owner: "Google Chrome" }] });
+  if (moved) world.state.beforeMake = (wins) => { wins.unshift(wins.splice(1, 1)[0]); };
+  holder();
+  const { r, o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.ok(o.tabId);
+  assert.equal(made().length, 1);
+  assert.equal(world.winSpec("Google Chrome", 0).id, moved ? 2 : 1);
+});
+
+test("a parked loft window is never the return target", async () => {
+  install({ browsers: [chrome([userWin(), { ...userWin("parked"), id: 3 }, { ...userWin("other"), id: 2 }])],
+    cg: [{ owner: "Google Chrome" }] });
+  loft.ever = true;
+  loft.wins.set("Google Chrome", new Set(["3"]));
+  world.state.beforeMake = wins => wins.push(wins.shift());
+  holder();
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.ok(o.tabId);
+  assert.equal(world.winSpec("Google Chrome", 0).id, 2);
+  assert.equal(made().length, 1);
+});
+
+test("an ambiguous reorder of several user windows raises none of them", async () => {
+  const wins = [1, 2, 3].map(id => ({ ...userWin(String(id)), id }));
+  install({ browsers: [chrome(wins)], cg: [{ owner: "Google Chrome" }] });
+  world.state.beforeMake = windows => windows.reverse();
+  holder();
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.ok(o.tabId);
+  assert.match(o.warning, /could not verify/);
+  assert.equal(world.counts["win.index="], undefined);
+});
+
+test("loft raises no other window when the original one closed just before the make", async () => {
+  install({ browsers: [chrome([userWin(), { ...userWin("other"), id: 2 }])], cg: [{ owner: "Google Chrome" }] });
+  world.state.beforeMake = (wins) => { wins.splice(0, 1); };
+  holder();
+  const { o } = await call("new_tab", { url: "https://job.test/", loft: true });
+  assert.ok(o.tabId, JSON.stringify(o));
+  assert.equal(made().length, 1);
+  assert.equal(world.counts["win.index="], undefined, "no window raised");
+  assert.notEqual(world.winSpec("Google Chrome", 0).id, 2);
+  assert.match(o.warning, /could not verify/);
+});
+
 test("loft reports when the browser ignores restoring the original window", async () => {
   install({ browsers: [chrome([userWin()], { indexStuck: true })], cg: [{ owner: "Google Chrome" }] });
   holder();
