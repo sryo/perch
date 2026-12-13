@@ -5,7 +5,7 @@
 // its last tab. Tool errors that need the user's window name the loft.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, deskReap, deskReaperLoop, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, deps } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
@@ -1194,6 +1194,31 @@ test("D18 a loft with a window still on it stays up, so that window never lands 
   assert.deepEqual(closedWins(), [901]);
   assert.deepEqual(runs().slice(1), []);
   assert.deepEqual([...loft.owned], ["loft-1"]);
+});
+
+test("D19 perch's loft window that macOS moved onto another loft's display is still closed there", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  writeFileSync(join(home, "lofts", "loft-9.json"), JSON.stringify({ pid: process.pid, cmd: "holder.js", displayId: 90, x: -9000, y: 0, w: 1280, h: 800, started: "2026-11-10T10:00:00Z" }));
+  moveWin(901, -9000);
+  await loftIdleClose(undefined, true);
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+});
+
+test("D20 a loft kept up for a window on it goes down once that window leaves", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  moveWin(1, -1280);
+  await loftIdleClose(undefined, true);
+  await deskReap();
+  assert.deepEqual(runs().slice(1), []);
+  moveWin(1, 0);
+  await deskReap();
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+  assert.deepEqual(existsSync(deskFile()) ? JSON.parse(readFileSync(deskFile(), "utf8")) : null, null);
 });
 
 for (const adopted of [false, true]) test("lost loft reuse reply never opens a second window, adopted=" + adopted, async () => {

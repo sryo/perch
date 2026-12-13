@@ -3325,8 +3325,13 @@ function jxaRuntime(BROWSERS, HANG) {
   // a.rects as they were when perch placed its windows, and each of a.displays' frames
   // as it is now: macOS shifts a loft display when another one comes or goes.
   function loftRectsNow(a) {
-    const out = (a.rects || []).slice();
-    (a.displays || []).forEach(function (d) { try { out.push(loftRect({ displayId: d })); } catch (e) {} });
+    return (a.rects || []).concat(displayRects(a.displays));
+  }
+  // The live frames of the loft displays named (a.lofts: every loft's). macOS moves a
+  // window from one loft onto another as they come and go; perch's window still is its own.
+  function displayRects(ids) {
+    const out = [];
+    (ids || []).forEach(function (d) { try { out.push(loftRect({ displayId: d })); } catch (e) {} });
     return out;
   }
   function wholly(R, b) { return b.x >= R.x && b.y >= R.y && b.x + b.width <= R.x + R.w && b.y + b.height <= R.y + R.h; }
@@ -3869,13 +3874,13 @@ function jxaRuntime(BROWSERS, HANG) {
     // Parks each of a.wins ({app, id}) that still sits wholly on a loft (a.rects); one
     // that won't park closes, as closeLoftWins would.
     parkLoftWins(a) {
-      const rects = loftRectsNow(a);
+      const rects = loftRectsNow(a), any = rects.concat(displayRects(a.lofts));
       return a.wins.map(function (w) {
         const out = { app: w.app, id: w.id, base: null, closed: false };
         if (!alive(w.app)) return out;
         try {
           const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
-          if (!rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
+          if (!any.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
           const raw = rects.some(function (r) { return wholly(r, b); }) ? parkWin(w.app, win, String(w.id)) : null;
           if (raw != null) out.base = KEY[w.app] + ":" + raw;
           else { win.close(); out.closed = true; }
@@ -3925,15 +3930,15 @@ function jxaRuntime(BROWSERS, HANG) {
       return n;
     },
     // Desk windows ({app, id, displayId}) another perch left: each closes only while its
-    // center sits on that display, and only while the display is still a loft's.
+    // center sits on that display or another loft's (a.lofts), and only while it is still a loft's.
     closeDeskWins(a) {
       return a.wins.map(function (w) {
         let closed = false;
         try {
-          const R = loftRect({ displayId: w.displayId });
-          if (alive(w.app)) {
+          const rects = displayRects([w.displayId].concat(a.lofts || []));
+          if (rects.length && alive(w.app)) {
             const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
-            if (centerIn(R, { x: b.x, y: b.y, w: b.width, h: b.height })) { win.close(); closed = true; }
+            if (rects.some(function (R) { return centerIn(R, { x: b.x, y: b.y, w: b.width, h: b.height }); })) { win.close(); closed = true; }
           }
         } catch (e) {}
         return { app: w.app, id: w.id, closed: closed };
@@ -3942,7 +3947,7 @@ function jxaRuntime(BROWSERS, HANG) {
     // Each of perch's loft windows (a.wins) that still sits on a loft (a.rects) closes;
     // one that moved off it may be the user's now, or another window with a reused id.
     closeLoftWins(a) {
-      const out = [], rects = loftRectsNow(a);
+      const out = [], rects = loftRectsNow(a).concat(displayRects(a.lofts));
       Object.keys(a.wins).forEach(function (name) {
         if (!alive(name)) { a.wins[name].forEach(function (id) { out.push({ app: name, id: id, closed: false }); }); return; }
         a.wins[name].forEach(function (id) {
@@ -6556,14 +6561,41 @@ async function loftRelease(id) {
 }
 // Takes loft `id` down unless a browser window still sits on its display, or perch
 // can't tell: macOS would move that window onto the user's screen. Answers whether it went.
-async function loftDown(id, displayId = loftHolder(id)?.displayId) {
+// A refused one waits on the desk (`downs`) for the reaper to retry.
+async function loftDown(id, displayId = loftHolder(id)?.displayId, retry = true) {
   if (displayId != null) {
     let n;
     try { n = await rt("loftOccupied", { displayId }); } catch { n = 1; }
-    if (n) return false;
+    if (n) {
+      const started = loftHolder(id)?.started ?? null;
+      if (retry) {
+        await deskChange((d) => { d.downs = (d.downs || []).filter((x) => x.lid !== id).concat([{ lid: id, displayId, started }]); });
+        deskReaperEnsure();
+      }
+      return false;
+    }
   }
   try { await loftRun(["down", id]); } catch {}
   return true;
+}
+// Retries the downs loftDown was refused: each goes once its display holds no window,
+// and is dropped once its id is no longer that loft (loft reuses ids).
+async function deskDowns() {
+  let downs = [];
+  await deskChange((d) => { downs = d.downs || []; });
+  const done = [];
+  for (const x of downs) {
+    const h = loftHolder(x.lid);
+    if (!h || h.displayId !== x.displayId || (h.started ?? null) !== x.started || (await loftDown(x.lid, x.displayId, false))) done.push(x.lid);
+  }
+  if (done.length) await deskChange((d) => { d.downs = (d.downs || []).filter((x) => !done.includes(x.lid)); if (!d.downs.length) delete d.downs; });
+}
+// Every loft's display, from loft's records as well as perch's own.
+function loftDisplayIds() {
+  const ids = new Set(loft.displays), h = loftHolder();
+  if (h) ids.add(h.displayId);
+  try { for (const f of readdirSync(join(loftHome(), "lofts"))) { const r = f.endsWith(".json") && loftHolder(f.slice(0, -5)); if (r) ids.add(r.displayId); } } catch {}
+  return [...ids];
 }
 const LOFT_HINT = "or new_tab {url, loft:true}";
 
@@ -6606,7 +6638,7 @@ export async function loftIdleClose(keys, force = false) {
   const rest = keys.filter((k) => !loft.parked.has(k) && !live.includes(k));
   if (rest.length) await loftCloseKeys(rest);
   if (!live.length) return;
-  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays });
+  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() });
   const lofts = new Set();
   for (const { app, id, base, closed } of res) {
     const key = `${app}\0${id}`;
@@ -6670,7 +6702,7 @@ async function loftCloseKeys(keys) {
     for (const app of Object.keys(arg.wins)) { arg.wins[app] = arg.wins[app].filter((id) => want.has(`${app}\0${id}`)); if (!arg.wins[app].length) delete arg.wins[app]; }
     if (!Object.keys(arg.wins).length) return;
   }
-  const res = await rt("closeLoftWins", arg);
+  const res = await rt("closeLoftWins", { ...arg, lofts: loftDisplayIds() });
   const lofts = new Set();
   for (const { app, id, closed } of res) loftForget(app, id, closed, lofts);
   for (const lid of lofts) await loftRelease(lid);
@@ -6682,7 +6714,7 @@ export async function loftShutdown() {
   try { await deskHandOver(); } catch {}
   try { await loftIdleClose(undefined, true); } catch {}
   for (const id of [...loft.owned]) await loftRelease(id);
-  try { await deskFlush(); if (readJson(deskPath())?.wins?.length) deskReaperEnsure(); } catch {}
+  try { await deskFlush(); const d = readJson(deskPath()); if (d?.wins?.length || d?.downs?.length) deskReaperEnsure(); } catch {}
 }
 
 // ---- the desk across perch servers ----
@@ -6715,7 +6747,7 @@ async function deskChange(update) {
     const r = await roomFileChange(deskPath(), (s) => {
       const d = s && Array.isArray(s.wins) ? s : { wins: [] };
       update(d);
-      return d.wins.length ? d : null;
+      return d.wins.length || d.downs?.length ? d : null;
     });
     return r.next;
   } catch { return undefined; }
@@ -6751,10 +6783,11 @@ export async function deskReap(now = Date.now()) {
     for (const w of parked.slice(0, Math.max(0, parked.length - DESK_MAX))) { gone.push(w); d.wins.splice(d.wins.indexOf(w), 1); }
   });
   if (gone.length) await deskClose(gone);
+  await deskDowns();
   return gone.length;
 }
 async function deskClose(ws) {
-  try { await rt("closeDeskWins", { wins: ws.map(({ app, id, displayId }) => ({ app, id, displayId })) }); } catch {}
+  try { await rt("closeDeskWins", { wins: ws.map(({ app, id, displayId }) => ({ app, id, displayId })), lofts: loftDisplayIds() }); } catch {}
   // loft reuses ids: only the loft this entry was made on (its display and start) goes down.
   for (const w of ws) {
     const h = w.lid ? loftHolder(w.lid) : null;
@@ -6766,7 +6799,7 @@ async function deskClose(ws) {
 async function deskHandOver() {
   const live = loftKeys().filter((k) => !loft.parked.has(k) && KIND_OF_APP(k.split("\0")[0]) === "chrome");
   if (live.length) {
-    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays });
+    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() });
     const lofts = new Set();
     for (const { app, id, base, closed } of res) { if (base) deskPark(`${app}\0${id}`, base); else loftForget(app, id, closed, lofts); }
     for (const lid of lofts) await loftRelease(lid);
@@ -6852,8 +6885,8 @@ export async function deskReaperLoop() {
     for (;;) {
       await deskReap();
       const d = readJson(deskPath());
-      if (!d || !d.wins?.length) return;
-      const due = Math.min(...d.wins.map((w) => (w.pid == null ? w.until : Date.now() + 30000)));
+      if (!d || !(d.wins?.length || d.downs?.length)) return;
+      const due = Math.min(Date.now() + 30000, ...(d.wins || []).map((w) => (w.pid == null ? w.until : Date.now() + 30000)));
       await sleep(Math.max(2000, Math.min(15000, due - Date.now())));
     }
   } finally { if (readJson(deskReaperPath())?.pid === process.pid) rmSync(deskReaperPath(), { force: true }); }
@@ -6926,7 +6959,7 @@ async function loftAdopt(name, opener, result) {
   if (!key || loft.tabWin.has(tabId)) return result;
   const [app, win] = key.split("\0");
   let r;
-  try { r = await rt("loftAdopt", { app, opener: win, tabId, rects: loft.rects, displays: loft.displays }); } catch (e) { r = { why: e.message }; }
+  try { r = await rt("loftAdopt", { app, opener: win, tabId, rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() }); } catch (e) { r = { why: e.message }; }
   if (r && r.id) {
     const k = `${app}\0${r.id}`, lid = loft.winLoft.get(key);
     loft.tabWin.set(tabId, k);
