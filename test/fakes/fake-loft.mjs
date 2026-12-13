@@ -20,8 +20,10 @@ if (argv[0] === "up") {
   // Ups at once never share an id (loft takes a lock): the record is made exclusively.
   let n = 1, id;
   for (;; n++) { id = `loft-${n}`; try { writeFileSync(join(dir, `${id}.json`), "", { flag: "wx" }); break; } catch (e) { if (e.code !== "EEXIST") throw e; } }
-  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ pid: process.ppid, cmd: "holder.js", displayId, x: -w, y: 0, w, h, serial: 2, owner, started: "2026-11-10T10:00:00Z" }));
-  console.log(JSON.stringify({ up: true, id, displayId, vendor: 0x6c66, product: 0x7466, name: "loft", bounds: { x: -w, y: 0, w, h } }));
+  // Each loft is a display of its own, left of the last: loft-<n> is display $FAKE_LOFT_DISPLAY + n - 1.
+  const d = displayId + n - 1, x = -w * n;
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify({ pid: process.ppid, cmd: "holder.js", displayId: d, x, y: 0, w, h, serial: 2, owner, started: "2026-11-10T10:00:00Z" }));
+  console.log(JSON.stringify({ up: true, id, displayId: d, vendor: 0x6c66, product: 0x7466, name: "loft", bounds: { x, y: 0, w, h } }));
 } else if (argv[0] === "down") {
   rmSync(join(dir, `${argv[1]}.json`), { force: true });
   console.log(`loft ${argv[1]} is down`);

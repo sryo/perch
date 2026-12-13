@@ -3322,6 +3322,13 @@ function jxaRuntime(BROWSERS, HANG) {
     if (pageGo(name, win, wid, ids[0], PARK_JS) === false) return null;
     return tabUrlIs(win, ids[0], "about:blank", 10) ? ids[0] : null;
   }
+  // a.rects as they were when perch placed its windows, and each of a.displays' frames
+  // as it is now: macOS shifts a loft display when another one comes or goes.
+  function loftRectsNow(a) {
+    const out = (a.rects || []).slice();
+    (a.displays || []).forEach(function (d) { try { out.push(loftRect({ displayId: d })); } catch (e) {} });
+    return out;
+  }
   function wholly(R, b) { return b.x >= R.x && b.y >= R.y && b.x + b.width <= R.x + R.w && b.y + b.height <= R.y + R.h; }
 
   globalThis.__perch = {
@@ -3862,13 +3869,14 @@ function jxaRuntime(BROWSERS, HANG) {
     // Parks each of a.wins ({app, id}) that still sits wholly on a loft (a.rects); one
     // that won't park closes, as closeLoftWins would.
     parkLoftWins(a) {
+      const rects = loftRectsNow(a);
       return a.wins.map(function (w) {
         const out = { app: w.app, id: w.id, base: null, closed: false };
         if (!alive(w.app)) return out;
         try {
           const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
-          if (!a.rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
-          const raw = a.rects.some(function (r) { return wholly(r, b); }) ? parkWin(w.app, win, String(w.id)) : null;
+          if (!rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
+          const raw = rects.some(function (r) { return wholly(r, b); }) ? parkWin(w.app, win, String(w.id)) : null;
           if (raw != null) out.base = KEY[w.app] + ":" + raw;
           else { win.close(); out.closed = true; }
         } catch (e) {}
@@ -3904,6 +3912,18 @@ function jxaRuntime(BROWSERS, HANG) {
       }
       return { hit: null, bad: bad };
     },
+    // How many browser windows have their center on loft display a.displayId now;
+    // 0 once it is no loft's. Taking a loft down moves those onto the user's screen.
+    loftOccupied(a) {
+      let R = null;
+      try { R = loftRect({ displayId: a.displayId }); } catch (e) { return 0; }
+      let n = 0;
+      BROWSERS.forEach(function (b) {
+        if (!alive(b.app)) return;
+        app(b.app).windows.bounds().forEach(function (x) { if (x && centerIn(R, { x: x.x, y: x.y, w: x.width, h: x.height })) n++; });
+      });
+      return n;
+    },
     // Desk windows ({app, id, displayId}) another perch left: each closes only while its
     // center sits on that display, and only while the display is still a loft's.
     closeDeskWins(a) {
@@ -3922,14 +3942,14 @@ function jxaRuntime(BROWSERS, HANG) {
     // Each of perch's loft windows (a.wins) that still sits on a loft (a.rects) closes;
     // one that moved off it may be the user's now, or another window with a reused id.
     closeLoftWins(a) {
-      const out = [];
+      const out = [], rects = loftRectsNow(a);
       Object.keys(a.wins).forEach(function (name) {
         if (!alive(name)) { a.wins[name].forEach(function (id) { out.push({ app: name, id: id, closed: false }); }); return; }
         a.wins[name].forEach(function (id) {
           let closed = false;
           try {
             const w = app(name).windows.byId(Number(id)), b = w.bounds();
-            if (a.rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) { w.close(); closed = true; }
+            if (rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) { w.close(); closed = true; }
           } catch (e) {}
           out.push({ app: name, id: id, closed: closed });
         });
@@ -6532,8 +6552,18 @@ async function loftMake(size) {
 async function loftRelease(id) {
   const mine = loft.owned.has(id) || loftHolder(id)?.owner === process.pid;
   if (!mine || [...loft.winLoft.values()].includes(id)) return;
-  loft.owned.delete(id);
+  if (await loftDown(id)) loft.owned.delete(id);
+}
+// Takes loft `id` down unless a browser window still sits on its display, or perch
+// can't tell: macOS would move that window onto the user's screen. Answers whether it went.
+async function loftDown(id, displayId = loftHolder(id)?.displayId) {
+  if (displayId != null) {
+    let n;
+    try { n = await rt("loftOccupied", { displayId }); } catch { n = 1; }
+    if (n) return false;
+  }
   try { await loftRun(["down", id]); } catch {}
+  return true;
 }
 const LOFT_HINT = "or new_tab {url, loft:true}";
 
@@ -6576,7 +6606,7 @@ export async function loftIdleClose(keys, force = false) {
   const rest = keys.filter((k) => !loft.parked.has(k) && !live.includes(k));
   if (rest.length) await loftCloseKeys(rest);
   if (!live.length) return;
-  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects });
+  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays });
   const lofts = new Set();
   for (const { app, id, base, closed } of res) {
     const key = `${app}\0${id}`;
@@ -6728,7 +6758,7 @@ async function deskClose(ws) {
   // loft reuses ids: only the loft this entry was made on (its display and start) goes down.
   for (const w of ws) {
     const h = w.lid ? loftHolder(w.lid) : null;
-    if (h && h.displayId === w.displayId && h.started === w.started) { try { await loftRun(["down", w.lid]); } catch {} }
+    if (h && h.displayId === w.displayId && h.started === w.started) await loftDown(w.lid, w.displayId);
   }
 }
 // Exiting: this server's Chromium loft windows park, and as many as the desk takes
@@ -6736,7 +6766,7 @@ async function deskClose(ws) {
 async function deskHandOver() {
   const live = loftKeys().filter((k) => !loft.parked.has(k) && KIND_OF_APP(k.split("\0")[0]) === "chrome");
   if (live.length) {
-    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects });
+    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays });
     const lofts = new Set();
     for (const { app, id, base, closed } of res) { if (base) deskPark(`${app}\0${id}`, base); else loftForget(app, id, closed, lofts); }
     for (const lid of lofts) await loftRelease(lid);
@@ -6896,7 +6926,7 @@ async function loftAdopt(name, opener, result) {
   if (!key || loft.tabWin.has(tabId)) return result;
   const [app, win] = key.split("\0");
   let r;
-  try { r = await rt("loftAdopt", { app, opener: win, tabId, rects: loft.rects }); } catch (e) { r = { why: e.message }; }
+  try { r = await rt("loftAdopt", { app, opener: win, tabId, rects: loft.rects, displays: loft.displays }); } catch (e) { r = { why: e.message }; }
   if (r && r.id) {
     const k = `${app}\0${r.id}`, lid = loft.winLoft.get(key);
     loft.tabWin.set(tabId, k);

@@ -403,6 +403,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
         }
         if (k === "byId") return (id) => specifier(() => { const w = wins.find((x) => String(x.spec.id) === String(id)); return w && w.win; });
         if (k === "id") return () => { bump(`windows.id()(${b.name})`, b.name); if (b.idsFail) throw new Error("no ids"); return wins.map((w) => w.spec.id); };
+        if (k === "bounds") return () => { bump(`windows.bounds()(${b.name})`, b.name); return wins.map((w) => ({ x: w.spec.x ?? 0, y: w.spec.y ?? 0, width: w.spec.w ?? 800, height: w.spec.h ?? 600 })); };
         // A window spec's `minimized: true`; Safari names the property miniaturized.
         if (k === (b.kind === "safari" ? "miniaturized" : "minimized")) return () => { bump(`windows.${k}()(${b.name})`, b.name); return wins.map((w) => !!w.spec.minimized); };
         if (k === "name") return () => { bump(`windows.name()(${b.name})`, b.name); return wins.map((w) => w.spec.name ?? (w.tabs[w.spec.active]?.spec.title || "")); };

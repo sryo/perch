@@ -5,7 +5,7 @@
 // its last tab. Tool errors that need the user's window name the loft.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { JXA_PRELUDE, DAEMONS, handleCall, focus, loft, loftIdle, loftIdleClose, loftShutdown, deskReap, deskReaperLoop, LOFT_IDLE_MS, rooms, roomHint, INSTRUCTIONS, deps } from "../server.js";
 import { makeWorld } from "./fakes/jxa-world.mjs";
@@ -23,9 +23,19 @@ let world, home;
 function holder(h) {
   writeFileSync(join(home, "holder.json"), JSON.stringify({ pid: process.pid, cmd: "osascript -l JavaScript holder.js", displayId: 77, ...RECT, started: "2026-11-09T10:00:00Z", ...h }));
 }
+// With SIZED among the displays, every loft the fake loft CLI has up is a display too,
+// at its record's frame, gone once it is down; setting world.state.displays ends that.
+function loftDisplays() {
+  try { return readdirSync(join(home, "lofts")).flatMap((f) => { try { const r = JSON.parse(readFileSync(join(home, "lofts", f), "utf8")); return [{ id: r.displayId, x: r.x, y: r.y, w: r.w, h: r.h, vendor: 0x6c66, product: 0x7466 }]; } catch { return []; } }); } catch { return []; }
+}
 function install(spec, { displays = [LOFT_DISPLAY] } = {}) {
   world = makeWorld(spec);
-  world.state.displays = displays;
+  let base = displays, live = displays.includes(SIZED);
+  Object.defineProperty(world.state, "displays", {
+    get: () => (live ? base.filter((d) => d !== SIZED).concat(loftDisplays()) : base),
+    set: (v) => { base = v; live = false; },
+    configurable: true,
+  });
   world.run(JXA_PRELUDE);
   DAEMONS.fast = world.daemon;
   DAEMONS.slow = world.daemon;
@@ -1145,6 +1155,45 @@ test("D15 at macOS's display limit, parked desk windows (which hold displays) cl
   assert.deepEqual(closedWins(), [901]);
   assert.deepEqual(runs().filter((l) => /^up 390x844/.test(l)).map((l) => /--wait (\d+)/.exec(l)[1]), ["0", "60"]);
   assert.deepEqual(desk(), []);
+});
+
+// macOS shifts a loft display, and the windows on it, when another loft comes or goes;
+// taking a loft down moves the windows still on it onto the user's screen.
+const shiftLoft = (id, dx) => { const f = join(home, "lofts", `${id}.json`), r = JSON.parse(readFileSync(f, "utf8")); writeFileSync(f, JSON.stringify({ ...r, x: r.x + dx })); };
+const moveWin = (id, x) => world.run(`Application("Google Chrome").windows.byId(${id}).bounds = {x: ${x}, y: 0, width: 1280, height: 800}`);
+
+test("D16 a loft display that moved still has perch's window there closed before the loft goes down", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  shiftLoft("loft-1", -2560);
+  moveWin(901, -3840);
+  await loftIdleClose(undefined, true);
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(runs().slice(1), ["down loft-1"]);
+});
+
+test("D17 unused, a loft window whose display moved parks there, its loft kept", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  shiftLoft("loft-1", -2560);
+  moveWin(901, -3840);
+  await loftIdleClose(["Google Chrome\u0000901"]);
+  assert.deepEqual(closedWins(), []);
+  assert.deepEqual(runs().slice(1), []);
+  assert.equal(deskTab().page.url, "about:blank");
+});
+
+test("D18 a loft with a window still on it stays up, so that window never lands on the user's screen", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [LOFT_DISPLAY, SIZED] });
+  await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  moveWin(1, -1280);
+  await loftIdleClose(undefined, true);
+  assert.deepEqual(closedWins(), [901]);
+  assert.deepEqual(runs().slice(1), []);
+  assert.deepEqual([...loft.owned], ["loft-1"]);
 });
 
 for (const adopted of [false, true]) test("lost loft reuse reply never opens a second window, adopted=" + adopted, async () => {
