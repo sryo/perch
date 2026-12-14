@@ -69,7 +69,11 @@ export function fiumRun({ results, samples, bytes = {}, lock, loft = {} }) {
     metrics[`lock result bytes ${tool}`] = { dir: "lower", kind: "bytes", samples: [t.bytes] };
   }
   const limits = { "schema chars": SCHEMA_BUDGET };
-  const { focusFailures, ...makes } = loft;
+  const { focusFailures, userTabFailures, ...makes } = loft;
+  if (userTabFailures != null) {
+    metrics["user tab failures"] = { dir: "lower", kind: "quality", samples: [userTabFailures] };
+    limits["user tab failures"] = 0;
+  }
   if (focusFailures != null) {
     metrics["loft focus failures"] = { dir: "lower", kind: "quality", samples: [focusFailures] };
     limits["loft focus failures"] = 0;

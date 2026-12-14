@@ -7055,7 +7055,7 @@ const ROOM_SLOT = 'new_tab {from, app:"room:<name>"}';
 const ROOM_HINTED = /^(window_offscreen|tab_not_visible|no_browser): /;
 export function roomHint(msg, args) {
   // A tab for the user to see has no place in a room.
-  if (!ROOM_HINTED.test(msg) || roomArgs(args) || / is signed in to |for the user to see/.test(msg)) return msg;
+  if (!ROOM_HINTED.test(msg) || roomArgs(args) || / is signed in to |for the user to see|off the user.s screens/.test(msg)) return msg;
   // A loft window is never the key window, so it can't help a trusted press.
   if (!/^no_browser|needs the keyboard|loft:true/.test(msg)) msg = `${msg}; ${LOFT_HINT}`;
   let reg;

@@ -35,6 +35,7 @@ export async function freshServer(tag) {
   srv.deps.appearance = async () => null; // the Mac's own setting stays out of the goldens
   srv.deps.grantee = async () => null; // so does the app running the tests
   srv.focus.granted = true;
+  process.env.LOFT_HOME = "/nonexistent/perch-test-loft"; // the Mac's own lofts stay out of the goldens
   srv.roomsReset({ home: "/nonexistent/perch-test-rooms", fetch: refuse("rooms.fetch"), WebSocket: class { constructor() { throw new Error("lock harness: rooms.WebSocket reached the real system"); } } });
   return srv;
 }

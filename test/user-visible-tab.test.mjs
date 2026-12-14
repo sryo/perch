@@ -160,6 +160,7 @@ test("activate_tab never answers ok when the window won't leave the loft's zone"
   const { r, t } = await call("activate_tab", { target: { tabId: "canary:stray" } });
   assert.equal(r.isError, true);
   assert.match(t, /^error: window_offscreen: /);
+  assert.doesNotMatch(t, /loft:true/, "a window the user must see is never pointed at a loft");
   assert.deepEqual(activations(), []);
 });
 

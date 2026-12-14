@@ -6,7 +6,10 @@
 //   search:  new_tab {loft:"1280x800"}, three navigates, close_tab
 //   apply:   two jobs in sequence, each new_tab {loft:"1280x800"} then close_tab
 //   servers: two servers in sequence, each opening and closing one loft tab
-// node scripts/loft-flows.mjs [server.js] prints {search, apply, servers, focusFailures}.
+// It also counts user tab failures: a tab the user must see that ends up where they
+// can't see it, or an ok for a window off their screens, over new_tab with no loft
+// and activate_tab, beside a window in a loft's zone or minimized.
+// node scripts/loft-flows.mjs [server.js] prints {search, apply, servers, focusFailures, userTabFailures}.
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -97,6 +100,49 @@ const FLOWS = {
   },
 };
 
+// The user's screen, and a loft's display left of and below it (CG coordinates).
+const ZONE = { id: 77, x: -1280, y: 1112, w: 1280, h: 800, vendor: 0x6c66, product: 0x7466 };
+const SCREEN = { x: 0, y: 0, w: 1710, h: 1112 };
+const sees = (s) => !s.minimized && s.x + s.w / 2 >= 0 && s.x + s.w / 2 < SCREEN.w && s.y + s.h / 2 >= 0 && s.y + s.h / 2 < SCREEN.h;
+const zoneWin = (id, extra) => ({ id, active: 0, x: -1200, y: 1150, w: 900, h: 600, tabs: [{ url: `https://z${id}.test/`, title: "z", id: `z${id}` }], ...extra });
+const onWin = (id, extra) => ({ id, active: 0, x: 0, y: 38, w: 900, h: 600, tabs: [{ url: `https://u${id}.test/`, title: "u", id: `u${id}` }], ...extra });
+
+// Each case: the user's windows, the call, and whether its outcome is one the user can see.
+const USER_TAB = [
+  [[zoneWin(1), onWin(2)], {}, ["new_tab", { url: "https://n.test/" }], (r, w) => !r.isError && w.tabs(1) === 2 && w.tabs(0) === 1],
+  [[zoneWin(1)], {}, ["new_tab", { url: "https://n.test/" }], (r, w) => r.isError && /off the user's screens/.test(r.text) && w.tabs(0) === 1],
+  [[onWin(1, { minimized: true })], {}, ["new_tab", { url: "https://n.test/" }], (r, w) => r.isError && /minimized/.test(r.text) && w.tabs(0) === 1],
+  [[zoneWin(1)], {}, ["activate_tab", { target: { tabId: "chrome:z1" } }], (r, w) => !r.isError && sees(w.spec(1))],
+  [[zoneWin(1)], { boundsStuck: true }, ["activate_tab", { target: { tabId: "chrome:z1" } }], (r) => r.isError && /^error: window_offscreen/.test(r.text)],
+  [[onWin(1, { minimized: true })], {}, ["activate_tab", { target: { tabId: "chrome:u1" } }], (r, w) => !r.isError && sees(w.spec(1))],
+];
+
+async function userTabFailures(src) {
+  let failed = 0;
+  for (const [windows, extra, [name, args], ok] of USER_TAB) {
+    const home = tempDir("perch-user-tab-");
+    mkdirSync(join(home, "rooms", "run"), { recursive: true });
+    process.env.LOFT_HOME = join(home, "loft");
+    mkdirSync(process.env.LOFT_HOME, { recursive: true });
+    const w = makeWorld({ browsers: [{ name: "Google Chrome", kind: "chrome", windows: structuredClone(windows), ...extra }], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] });
+    Object.assign(w.state, { displays: [ZONE], screens: [SCREEN] });
+    w.tabs = (i) => w.tabsOf("Google Chrome", i).length;
+    w.spec = (id) => { for (let i = 0; i < w.winCount("Google Chrome"); i++) { const s = w.winSpec("Google Chrome", i); if (s.id === id) return s; } return null; };
+    const s = await server(src, w, home);
+    w.run(s.m.JXA_PRELUDE); w.reset();
+    s.m.focus.granted = true; // the user said yes, or a client that confirms each call
+    s.m.loft.displays.push(ZONE.id);
+    let r;
+    try { r = await s.m.handleCall(name, args); } catch (e) { r = { isError: true, content: [{ text: String(e) }] }; }
+    r.text = r.content.find((c) => c.type === "text")?.text ?? "";
+    let pass = false;
+    try { pass = !!ok(r, w); } catch {}
+    failed += Number(!pass);
+    await s.exit();
+  }
+  return failed;
+}
+
 export async function loftFlows(src = join(ROOT, "server.js")) {
   const out = { focusFailures: 0 };
   for (const [k, f] of Object.entries(FLOWS)) {
@@ -104,6 +150,7 @@ export async function loftFlows(src = join(ROOT, "server.js")) {
     out[k] = makes;
     out.focusFailures += failed;
   }
+  out.userTabFailures = await userTabFailures(resolve(src));
   return out;
 }
 
