@@ -434,11 +434,12 @@
     }
    ],
    "isError": false,
-   "events": 8,
+   "events": 9,
    "ae": {
     "Google Chrome": [
      "windows.length(Google Chrome)",
      "tabs.id()",
+     "win.properties()",
      "win.id()",
      "win.index=",
      "tab.id",
@@ -498,10 +499,11 @@
     }
    ],
    "isError": false,
-   "events": 6,
+   "events": 7,
    "ae": {
     "Safari": [
      "tabs.url()",
+     "win.properties()",
      "win.id()",
      "win.index=",
      "win.currentTab.index()",

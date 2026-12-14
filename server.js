@@ -966,6 +966,29 @@ function jxaRuntime(BROWSERS, HANG) {
     } catch (e) { return true; }
   }
 
+  // Whether the user can see a window at r ({x, y, width, height}, CG coordinates):
+  // its center on one of their screens and on no loft (a.lofts: every loft's
+  // display). An unreadable screen list never refuses.
+  function userSees(r, lofts) {
+    const c = { x: r.x, y: r.y, w: r.width, h: r.height };
+    if (displayRects(lofts).some(function (R) { return centerIn(R, c); })) return false;
+    try {
+      appKit();
+      const s = $.NSScreen.screens, n = Number(s.count);
+      if (!n) return true;
+      const mainH = s.objectAtIndex(0).frame.size.height;
+      for (let i = 0; i < n; i++) {
+        const f = s.objectAtIndex(i).frame;
+        if (centerIn({ x: f.origin.x, y: mainH - f.origin.y - f.size.height, w: f.size.width, h: f.size.height }, c)) return true;
+      }
+      return false;
+    } catch (e) { return true; }
+  }
+  // The main screen's frame, where a window handed to the user goes.
+  function mainScreen() {
+    try { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; return { x: 0, y: 0, w: Number(f.size.width), h: Number(f.size.height) }; } catch (e) { return null; }
+  }
+
   // NSScreen leaves out loft's display, yet a window on it takes posted input
   // like any other; only the lofts perch made windows on count, at their live
   // bounds (live: a loft made beside another moved after the window was placed).
@@ -3751,20 +3774,28 @@ function jxaRuntime(BROWSERS, HANG) {
         }
         return openLoftWindow(a, name, kind, ap, P);
       }
-      // The first window that isn't minimized: a tab made in a minimized one restores
-      // it and brings the browser forward (live, Canary). The one bulk read also
-      // counts the windows; when it can't be read, every window counts as on screen.
-      // perch's own loft windows are skipped too.
-      let mins = null, wids = null;
+      // The first window of the user's they can see: a tab made in a minimized one
+      // restores it and brings the browser forward (live, Canary), and perch's own
+      // loft windows are skipped. With a loft up, a window of the user's may sit in its
+      // zone, off their screens (live: one `open --new-window` made), so bounds are
+      // read then too. The one bulk read also counts the windows; when it can't be
+      // read, every window counts as on screen.
+      let mins = null, wids = null, bounds = null;
       const own = ownedIds(name);
       try { mins = kind === "safari" ? ap.windows.miniaturized() : ap.windows.minimized(); } catch (e) {}
       if (own) { try { wids = ap.windows.id().map(String); } catch (e) {} }
+      if (a.lofts && a.lofts.length) { try { bounds = ap.windows.bounds(); } catch (e) {} }
       const count = mins ? mins.length : ap.windows.length;
       if (!count) throw new Error("no_browser: " + name + " needs an existing window (new_tab never makes one)");
-      let at = -1;
-      for (let i = 0; i < count && at < 0; i++) if (!(mins && mins[i]) && !(wids && own.indexOf(wids[i]) >= 0)) at = i;
-      if (at < 0 && wids && (!mins || mins.indexOf(false) >= 0)) throw new Error("no_browser: " + name + "'s only windows are perch's own on the loft, and new_tab never makes one in the user's place; use new_tab {url, loft:true}");
-      if (at < 0) throw new Error("no_browser: every " + name + " window is minimized, and new_tab never restores one; ask the user to restore one");
+      let at = -1, hidden = 0, away = 0;
+      for (let i = 0; i < count && at < 0; i++) {
+        if (wids && own.indexOf(wids[i]) >= 0) continue;
+        if (mins && mins[i]) hidden++;
+        else if (bounds && bounds[i] && !userSees(bounds[i], a.lofts)) away++;
+        else at = i;
+      }
+      if (at < 0 && !hidden && !away) throw new Error("no_browser: " + name + "'s only windows are perch's own on the loft, and new_tab never makes one in the user's place; use new_tab {url, loft:true}");
+      if (at < 0) throw new Error("no_browser: every " + name + " window of the user's is " + (away ? (hidden ? "minimized or off the user's screens" : "off the user's screens") : "minimized") + ", and new_tab never restores one: a tab is for the user to see, so it opens only in a window they see; ask the user to restore one, or activate_tab {tabId} a tab in it");
       let win, newId = null;
       if (kind === "chrome") {
         win = ap.windows[at];
@@ -3832,9 +3863,29 @@ function jxaRuntime(BROWSERS, HANG) {
       if (P.front !== name && procs().front === name) out.warning = "creating the tab brought the browser to the front";
       return out;
     },
+    // Raised only where the user sees it: a minimized window is restored, and one off
+    // their screens (in a loft's zone) is moved onto the main screen first, or refused.
     activate(a) {
-      focus(resolve(a.target));
-      return true;
+      const t = resolve(a.target);
+      // One read for both: properties() carries bounds and the minimized flag.
+      const mini = t.kind === "safari" ? "miniaturized" : "minimized";
+      let p = null, b = null, moved = false;
+      try { p = t.win.properties(); } catch (e) {}
+      try { if (p ? p[mini] : t.win[mini]()) t.win[mini] = false; } catch (e) {}
+      try { b = p && p.bounds ? p.bounds : t.win.bounds(); } catch (e) {}
+      if (b && !userSees(b, a.lofts)) {
+        const R = mainScreen();
+        if (R) {
+          try {
+            t.win.bounds = { x: R.x + 60, y: R.y + 60, width: Math.min(b.width, R.w - 120), height: Math.min(b.height, R.h - 120) };
+            b = t.win.bounds();
+            moved = true;
+          } catch (e) {}
+        }
+        if (!userSees(b, a.lofts)) throw new Error("window_offscreen: the tab's window is off the user's screens (at " + Math.round(b.x) + "," + Math.round(b.y) + ") and would not move onto one; nothing was raised");
+      }
+      focus(t);
+      return moved ? { moved: true } : true;
     },
     // Only by explicit handle: a missing target would resolve to the user's active tab.
     // Closing a window's last tab closes the window.
@@ -6980,7 +7031,7 @@ async function newTab(url, app, from, label, onLoft) {
   if (onLoft != null && onLoft !== false) return loftTab(url, app, from, label, onLoft);
   if (label != null && !ROOM_APP.exec(String(app))?.[1]) throw new Error("bad_args: new_tab label claims a room tab; it takes app:\"room:<name>\"");
   if (from != null) return moveToRoom(from, app, label);
-  return rt("newTab", { app: app || null, url: url == null ? "about:blank" : checkUrl("new_tab", url), label });
+  return rt("newTab", { app: app || null, url: url == null ? "about:blank" : checkUrl("new_tab", url), label, lofts: loftDisplayIds() });
 }
 
 // new_tab {from, app:"room:<name>"}: the browser tab's current URL, opened again
@@ -7003,7 +7054,8 @@ async function moveToRoom(from, app, label) {
 const ROOM_SLOT = 'new_tab {from, app:"room:<name>"}';
 const ROOM_HINTED = /^(window_offscreen|tab_not_visible|no_browser): /;
 export function roomHint(msg, args) {
-  if (!ROOM_HINTED.test(msg) || roomArgs(args) || / is signed in to /.test(msg)) return msg;
+  // A tab for the user to see has no place in a room.
+  if (!ROOM_HINTED.test(msg) || roomArgs(args) || / is signed in to |for the user to see/.test(msg)) return msg;
   // A loft window is never the key window, so it can't help a trusted press.
   if (!/^no_browser|needs the keyboard|loft:true/.test(msg)) msg = `${msg}; ${LOFT_HINT}`;
   let reg;
@@ -7031,9 +7083,14 @@ export function matchApp(name) {
   throw new Error(`no_browser: ${hits.length ? "ambiguous" : "unknown"} browser '${name}'; one of: ${BROWSERS.map((x) => x.app).join(", ")}`);
 }
 
+// activate_tab is for the user to see the tab: a perch loft window is handed to
+// them first (as notify {tabId} does, onto their screen), and the runtime moves any
+// other window off their screens onto the main one, or refuses.
 async function activateTab(target) {
-  await rt("activate", { target });
-  return { ok: true };
+  const tabId = target?.tabId;
+  const handed = typeof tabId === "string" && loft.tabWin.has(tabId) ? await handOff(tabId, false) : null;
+  const r = await rt("activate", { target, lofts: loftDisplayIds() });
+  return r?.moved || handed?.moved ? { ok: true, moved: true } : { ok: true };
 }
 
 async function closeTab({ tabId } = {}) {
@@ -11922,7 +11979,7 @@ async function notify(args = {}) {
 // it; a loft window perch made for it leaves perch's lists, so neither the idle close
 // nor perch exiting touches it, and moves onto the user's display behind the app in
 // front (live, Canary: a bounds change raised nothing), its loft then let go.
-async function handOff(tabId) {
+async function handOff(tabId, waits = true) {
   if (typeof tabId !== "string" || !tabId) throw new Error("bad_args: notify tabId is a handle from list_tabs or new_tab");
   if (isRoomTab(tabId)) throw new Error("bad_args: a room tab reaches the user through rooms view; notify without tabId and name the command");
   tabClaimSet(tabId, null);
@@ -11932,7 +11989,7 @@ async function handOff(tabId) {
   // A handoff loft up (its holder, e.g. a batch of jobs, brings the windows over
   // when it takes it down): the window waits there. Else, or if it won't go there,
   // it goes to the user's display now.
-  const hold = loftHolder("handoff");
+  const hold = waits ? loftHolder("handoff") : null;
   let r = { moved: false };
   if (hold) { try { r = await rt("loftHandOff", { app, id, hold: hold.displayId }); } catch {} }
   if (!r.held) { try { r = await rt("loftHandOff", { app, id }); } catch {} }
@@ -12737,7 +12794,7 @@ Targeting: pass \`target: {tabId}\` with a tabId from list_tabs or new_tab. With
 Elements: prefer \`ref\` (from accessibility_snapshot) over CSS \`selector\` over \`label_pattern\` (case-insensitive regex over label/aria-label/placeholder/name). Refs die on the next snapshot or navigation.
 {ok:false, error} is a normal outcome (no match, value didn't land): read it, don't retry blindly.
 Verify with the call's own result (ok, readback, form.left), not a screenshot; after fill {fields}, resend only the ok:false ones.
-Where: the user's logins, localhost, a set size or unseen painting: new_tab {url, loft:"1280x800"} (perch makes it; a raise is given back); a login of its own, a phone or a locked Mac: a room. Neither: perch picks. Blocked: take the next path. None left: tell the user and propose a session to find one.
+Where: the user's logins, localhost, a set size or unseen painting: new_tab {url, loft:"1280x800"} (perch makes it; a raise is given back); a login of its own, a phone or a locked Mac: a room. For the user: no loft. Blocked: take the next path. None left: tell the user and propose a session to find one.
 Errors start with a code: tab_not_visible (needs the tab its window shows: retry later, a room, new_tab {loft:true}, or activate_tab), stale_tab (re-run list_tabs), window_offscreen, no_browser, timeout, tab_not_scriptable (a browser-internal page; navigate first, with raise:true unless its window is in front), dialog_open (a JS dialog or leave-page prompt: press {dialog}), tab_held (another agent's tab), bad_url (only http(s), file or about:blank), bad_args (fix the call), needs_focus (focus needs the user's grant; nothing ran).`;
 
 // windowId and tabIndex still target (list_tabs rows without a tabId carry them) but stay unlisted.
@@ -13138,46 +13195,10 @@ function movesFocus(name, args) {
   if (name === "activate_tab" || args.raise === true) return true;
   return name === "new_tab" && !/^safari$/i.test(String(args.app || ""));
 }
-const needsFocus = (name, args = {}, tried) => new Error(`needs_focus: ${name} would bring the browser to the front, and the user has not allowed perch to take focus; nothing was sent. ${tried ? `No other place took it: ${tried.join("; ")}. ` : ""}${name === "new_tab" ? "navigate an existing tab instead (it loads from the page, in the background), or open it in a room (new_tab {app:\"room:<name>\"})" : "Try the call without raise (most run in the background), or move the flow into a room (new_tab {from: tabId, app:\"room:<name>\"})"}${args.loft === true ? "" : `, ${LOFT_HINT}`}, or, in a client that can ask the user (MCP elicitation), they allow it when perch asks`);
+const needsFocus = (name, args = {}) => new Error(`needs_focus: ${name} would bring the browser to the front, and the user has not allowed perch to take focus; nothing was sent. ${name === "new_tab" ? "A tab the user must see needs that grant. One only the agent reads: navigate an existing tab (it loads in the background), or open it in a room (new_tab {app:\"room:<name>\"})" : "Try the call without raise (most run in the background), or move the flow into a room (new_tab {from: tabId, app:\"room:<name>\"})"}${args.loft === true ? "" : `, ${LOFT_HINT}`}, or, in a client that can ask the user (MCP elicitation), they allow it when perch asks`);
 
-// ---- routing ----
-// A new_tab that would answer needs_focus has sent nothing and makes a new
-// document wherever it opens, so perch picks a place that takes no focus: a room
-// registered for the url's origin (the user set up its sign-in), then a loft
-// window, then any room. A named browser, loft:false, from and label are the
-// caller's own choice of place and keep needs_focus. Calls on an existing tab
-// are never moved: their refs, form progress and session live in that document.
-const routable = (name, args) => name === "new_tab" && args.app == null && args.loft == null && args.from == null && args.label == null;
-const ROUTE_LOCAL = /^(0\.0\.0\.0|localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/;
+// The loft size perch makes when a caller asks for loft:true with no loft up.
 const ROUTE_LOFT = "1280x800";
-async function routedTab(args, last) {
-  const url = args.url == null ? "about:blank" : checkUrl("new_tab", args.url);
-  let web = null;
-  try { const u = new URL(url); if (/^https?:$/.test(u.protocol) && !ROUTE_LOCAL.test(u.hostname)) web = u.origin; } catch {}
-  let reg = [];
-  if (web) try { reg = Object.values(roomRegistry()); } catch {}
-  const signedIn = (r) => (r.sites || []).some((s) => s.origin === web);
-  const tried = [];
-  // Only a route that made nothing (no_browser) gives way to the next one.
-  const attempt = async (what, open) => {
-    try { return await open(); } catch (e) {
-      const m = /^no_browser: (.*)$/s.exec(e.message);
-      if (!m) throw e;
-      tried.push(`${what} (${m[1]})`);
-      return null;
-    }
-  };
-  const room = (r) => attempt(`room:${r.name}`, async () => ({ ...(await rt("newTab", { app: `room:${r.name}`, url, pinned: true })), routed: `room:${r.name}`, note: `opened in room:${r.name}: the user hasn't allowed focus; the room has its own sign-ins` }));
-  for (const r of reg.filter(signedIn)) { const o = await room(r); if (o) return o; }
-  const o = await attempt("no loft", async () => {
-    const t = await loftTab(url, null, null, null, loftHolder() ? true : ROUTE_LOFT);
-    return { ...t, routed: "loft", note: t.note || "opened on the loft: the user hasn't allowed focus" };
-  });
-  if (o) return o;
-  for (const r of reg.filter((r) => !signedIn(r))) { const o = await room(r); if (o) return o; }
-  if (last) return last();
-  throw needsFocus("new_tab", args, tried);
-}
 
 // A client keeps one server for its whole session, so after a pull it runs old
 // code. server.js's mtime and size at start are its identity; a stat (a few µs)
@@ -13231,15 +13252,14 @@ async function handleCallCore(name, args = {}, signal) {
     // was dropped and the call ran on the user's frontmost browser.
     const bareRoom = name !== "list_tabs" && name !== "new_tab" && ROOM_APP.exec(String(args.app ?? ""));
     if (bareRoom && !isRoomTab(args.target?.tabId) && !isRoomTab(args.tabId)) throw new Error(`bad_args: ${name} on a room needs target.tabId, a room:<name>:<id> handle from list_tabs {app:"${bareRoom[1] ? "room:" + bareRoom[1] : "room"}"}`);
-    let routed = false;
+    // A new_tab with no loft is for the user to see, so it is never moved to a
+    // loft or a room: it opens in their window under the grant, or answers needs_focus.
     if (movesFocus(name, args) && !focus.granted) {
-      // A confirming client's yes covers the focus move a call names; a bare
-      // new_tab names none, so it is still routed first.
       const confirmed = clientConfirms();
-      const allowed = (confirmed && !routable(name, args)) || (await userAway()) || (!confirmed && (focus.granted = await askFocus(name, args, signal)));
+      const allowed = confirmed || (await userAway()) || (focus.granted = await askFocus(name, args, signal));
       if (!allowed) {
-        if (!routable(name, args)) throw needsFocus(name, args);
-        routed = confirmed ? "confirmed" : true;
+        if (name === "new_tab" && args.url != null) checkUrl("new_tab", args.url);
+        throw needsFocus(name, args);
       }
     }
     if (name === "close_tab" && args.tabId == null && args.target?.tabId != null) args = { ...args, tabId: args.target.tabId };
@@ -13254,7 +13274,7 @@ async function handleCallCore(name, args = {}, signal) {
     const roomTab = ROOM_LEASE_TOOLS.has(name) ? args.target?.tabId ?? (name === "close_tab" ? args.tabId : null) : null;
     const leaseTab = isRoomTab(roomTab) ? roomTab : null;
     const lockKey = leaseTab ? tabKey({ tabId: leaseTab }) : tabLockKey(name, args);
-    const run = routed ? () => routedTab(args, routed === "confirmed" ? () => handler(args) : null) : () => handler(args);
+    const run = () => handler(args);
     const call = () => callNotes.run(note, () => leaseTab ? withRoomLease(leaseTab, note, run, labeled?.label) : run());
     let result = await (lockKey ? withTabLock(lockKey, call) : call());
     // settle's page flag never reaches a caller (trusted paths and fill {fields} carry it too).

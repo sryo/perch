@@ -289,6 +289,13 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
         if (!b.boundsStuck) Object.assign(spec, { x: v.x, y: v.y, w: v.width, h: v.height });
       },
     });
+    // A window spec's `minimized`, read and set one window at a time (Safari: miniaturized).
+    Object.defineProperty(win, b.kind === "safari" ? "miniaturized" : "minimized", {
+      get: () => () => { bump("win.minimized()", b.name); return !!spec.minimized; },
+      set: (v) => { bump("win.minimized=", b.name); spec.minimized = !!v; log.push(["minimized", b.name, spec.id, !!v]); },
+    });
+    // One Apple Event for the window's record: bounds and the minimized flag among them.
+    win.properties = () => { bump("win.properties()", b.name); return { id: spec.id, bounds: { x: spec.x ?? 0, y: spec.y ?? 0, width: spec.w ?? 800, height: spec.h ?? 600 }, [b.kind === "safari" ? "miniaturized" : "minimized"]: !!spec.minimized }; };
     win.close = () => { bump("win.close", b.name); const all = winsByApp[b.name], i = all.indexOf(w); if (i < 0) throw gone(); all.splice(i, 1); log.push(["closeWindow", b.name, spec.id]); };
     Object.defineProperty(win, "activeTabIndex", {
       get: () => () => { bump("win.activeTabIndex()", b.name); if (b.kind !== "chrome") throw new Error("Can't convert types"); return spec.active + 1; },
