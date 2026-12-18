@@ -61,7 +61,7 @@ When two goals conflict, the higher one wins.
 | 2 | job-form widgets agents failed on (a plain-button popover, a react-select without option roles, a masked phone, date rows, a stale ref) work in one call each (failed checks) | `scripts/job-widgets-live.mjs`, `test/learn-clusters.test.mjs` | when server.js scripts/job-widgets-live.mjs: live: `node scripts/job-widgets-live.mjs` |
 | 2 | `install entries lost` (other servers or the user's keys gone, a config it couldn't parse rewritten) and `install rerun writes`, over install, rerun and uninstall | `scripts/install-bench.mjs`, `test/install.test.mjs` | `node scripts/install-bench.mjs` |
 
-Caps: `all=ask quality=hard bytes=ask+10% time=ask+10%`
+Caps: `all=ask quality=hard time=ask+10% loc=ask+10% bytes=ask+10%`
 
 ## Principles
 How the goals show up in every tool.
