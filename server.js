@@ -707,11 +707,11 @@ function jxaRuntime(BROWSERS, HANG) {
   // Where eval_js {world:"main"}'s read takes the offset to read from, and how
   // long reading a long result's parts may run past the call's timeout.
   const MW_OFF = '"@perch_off@"', MW_READ_MS = 60000;
-  // An awaitPromise polls every 50ms for its first 3s, then pauses 5% of the time
-  // waited, at most 1s: a job of minutes costs about one Apple Event a second, not
-  // 20, and its result is seen at most 5% late. A background tab's timers run
-  // about once a second anyway.
-  const awaitEvery = function (waited) { return waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)); };
+  // A wait polls every 50ms for its first 3s, then pauses 5% of the time waited, at
+  // most 1s: a job of minutes costs about one Apple Event a second, not 20, and its
+  // result is seen at most 5% late. A background tab's timers run about once a
+  // second anyway.
+  const pace = function (waited) { return waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)); };
   const MW_BLOCKED = {
     csp: "its Content-Security-Policy blocks inline scripts",
     tt: "its Trusted Types policy (require-trusted-types-for 'script') blocks injected scripts",
@@ -3467,7 +3467,7 @@ function jxaRuntime(BROWSERS, HANG) {
         pinFront(t);
         // a.budget: this call's share of the timeout, after which it answers "p" (pending).
         const share = a.budget != null && a.budget < a.timeout;
-        const r = poll(t, read(0), share ? a.budget : a.timeout, awaitEvery, false, null, start);
+        const r = poll(t, read(0), share ? a.budget : a.timeout, pace, false, null, start);
         if (!r && share) return "p" + (a.deadline != null ? a.deadline : start + a.timeout);
         if (!r) {
           const err = ranOut("timeout: eval_js (" + what + ") timed out after " + (a.total || a.timeout) + "ms; the code " + (ran ? "ran" : "may have run") + " and may still be running, so check the page before running it again" + (main ? "" : "; background tabs throttle timers, so avoid page sleeps or activate the tab"));
@@ -3491,10 +3491,10 @@ function jxaRuntime(BROWSERS, HANG) {
       }
       return "m" + parts.join("");
     },
-    // One event when the page is already there; then polls every 50ms.
+    // One event when the page is already there; then polls at `pace`.
     wait(a) {
-      const start = Date.now(), interval = a.interval || 50;
-      if (a.quiet) return waitQuiet(a, start, interval);
+      const start = Date.now();
+      if (a.quiet) return waitQuiet(a, start, 50);
       // With a.tok the page answers {tok} while pending: only a seen, lost or
       // foreign-token answer ends the wait.
       // With a.expr the page answers {y, v}, {n} or {x} (Node's waitExpr); `last`
@@ -3511,8 +3511,8 @@ function jxaRuntime(BROWSERS, HANG) {
       if (done ? done(v) : v != null && v !== false) r = { value: v, waited: 0 };
       else {
         const t = pageTarget(a.target, "wait");
-        if (q) delay(interval / 1000);
-        r = poll(t, a.js, a.timeout, interval, false, done, start);
+        if (q) delay(0.05);
+        r = poll(t, a.js, a.timeout, a.interval || pace, false, done, start);
         if (r) r.waited = Date.now() - start;
       }
       if (!r) throw ranOut("timeout: wait timed out after " + a.timeout + "ms" + (a.expr ? lastSeen(last) : ""));
@@ -4100,7 +4100,7 @@ function jxaRuntime(BROWSERS, HANG) {
       let lost = false, last = null;
       const own = function (v) { if (tok != null && v && typeof v === "object" && (v.lost || (v.tok != null && v.tok !== tok))) lost = true; return !lost; };
       const until = function (js, ms, step) {
-        return poll(t, js, ms, 50, step, function (v) { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
+        return poll(t, js, ms, pace, step, function (v) { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
       };
       const once = function (v) { own(v); return v; };
       return afterStep(a.tool || "select", function () {
@@ -5697,6 +5697,8 @@ async function roomPoll(t, js, timeout, interval, step, done, start = Date.now()
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The runtime's pace.
+const roomPace = (waited) => (waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)));
 const roomThrew = (v) => !!v && v.__perch_error != null;
 const roomFault = (v) => { const n = v && v.__perch_error_name; return typeof n === "string" && /^[A-Za-z_$][\w$]{0,39}$/.test(n) ? n : "Error"; };
 const roomArmFault = (tool, v) => ({ ok: false, error: `${tool}: the page script failed on this page (${roomFault(v)}); nothing was ${tool === "press" ? "pressed" : "clicked"}` });
@@ -5888,10 +5890,10 @@ const ROOM_FNS = {
     try { return await roomExec(t, a.js); } catch (e) { if (e.noReply) return JSON.stringify({ dropped: true }); throw e; }
   },
   async wait(a) {
-    const t = await roomTarget(a.target, "wait"), start = Date.now(), interval = a.interval || 50;
+    const t = await roomTarget(a.target, "wait"), start = Date.now();
     if (a.quiet) {
       let last = start, quietFor = 0, armed = false, tok = null, act = null;
-      const r = await roomPoll(t, () => (armed ? a.js : a.arm), a.timeout, interval, false, (v) => {
+      const r = await roomPoll(t, () => (armed ? a.js : a.arm), a.timeout, 50, false, (v) => {
         const now = Date.now();
         if (v && v.__perch_error) return true;
         if (!v || v.fresh || v.tok !== tok || v.act !== act) last = now;
@@ -5906,7 +5908,7 @@ const ROOM_FNS = {
     let last = null;
     const done = a.tok ? (v) => !!v && (!!v.seen || !!v.lost || v.tok !== a.tok)
       : a.expr ? (v) => { if (v) last = v; return !!v && !!v.y; } : null;
-    const r = await roomPoll(t, a.js, a.timeout, interval, false, done, start);
+    const r = await roomPoll(t, a.js, a.timeout, a.interval || roomPace, false, done, start);
     if (!r) throw new Error(`timeout: wait timed out after ${a.timeout}ms${a.expr ? roomLastSeen(last) : ""}`);
     if (r.value && r.value.bad && a.selector) throw new Error("wait: bad selector: " + a.selector);
     if (r.value && r.value.__perch_error) throw new Error(`wait: the page script failed on this page (${roomFault(r.value)}); nothing verified`);
@@ -6114,7 +6116,7 @@ const ROOM_FNS = {
     const tok = r.tok != null ? r.tok : a.tok;
     let lost = false, last = null;
     const own = (v) => { if (tok != null && v && typeof v === "object" && (v.lost || (v.tok != null && v.tok !== tok))) lost = true; return !lost; };
-    const until = (js, ms, step) => roomPoll(t, js, ms, 50, step, (v) => { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
+    const until = (js, ms, step) => roomPoll(t, js, ms, roomPace, step, (v) => { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
     const once = (v) => { own(v); return v; };
     return roomAfterStep(a.tool || "select", async () => {
       const X = a.trusted, used = [];
