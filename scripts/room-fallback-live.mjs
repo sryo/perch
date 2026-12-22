@@ -33,6 +33,8 @@ try {
   const o = (await json("new_tab", { app: `room:${DOWN}`, url: "https://example.com/" })).v;
   if (o.tabId) opened.push(o.tabId);
   check(o.app === `room:${UP}` && o.instead_of === `room:${DOWN}`, "a down room's tab opens in the up room with the cookies, and says so", o);
+  // new_tab answers before the page loads, and the blank document before it has no cookies.
+  if (o.tabId) await json("wait", { target: { tabId: o.tabId }, expression: "location.host === 'example.com' && document.readyState === 'complete'", timeout: 15000 });
   const page = o.tabId ? (await json("eval_js", { target: { tabId: o.tabId }, script: "return [innerWidth, innerHeight, document.cookie]" })).v : null;
   check(Array.isArray(page) && page[0] === 390 && page[1] === 844, "the tab is the down room's size", page);
   check(Array.isArray(page) && /perch-fb=1/.test(page[2]), "the tab has the site's cookie", page);
