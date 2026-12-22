@@ -393,7 +393,9 @@ test("a browser's page tree is woken again once 5 minutes have passed since the 
 
 test("a wake that built no page tree isn't kept: the next click wakes the browser again", async () => {
   coldChrome({ noManual: true });
-  world.state.axDeaf = { 41: 1 };
+  // The first read of the app's AXRole builds nothing.
+  let deaf = 1;
+  world.state.axRole = new Proxy({}, { set: (t, k, v) => { if (deaf-- <= 0) t[k] = v; return true; } });
   const first = (await call("click", { trusted: true, selector: "#b" })).o;
   assert.notEqual(first.aim, "ax", JSON.stringify(first));
   const { o } = await call("click", { trusted: true, selector: "#b" });

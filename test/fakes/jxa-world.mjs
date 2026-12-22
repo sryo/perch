@@ -514,12 +514,7 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
   function axAttr(el, name) {
     if (el.role === "AXApplication") {
       // Chrome builds a page's tree once a client reads the app's AXRole (state.axRole[pid]).
-      // state.axDeaf[pid]: how many of those reads build nothing.
-      if (name === "AXRole") {
-        if (state.axDeaf && state.axDeaf[el.pid] > 0) state.axDeaf[el.pid]--;
-        else (state.axRole = state.axRole || {})[el.pid] = true;
-        return "AXApplication";
-      }
+      if (name === "AXRole") { (state.axRole = state.axRole || {})[el.pid] = true; return "AXApplication"; }
       if (name !== "AXWindows") return undefined;
       // state.minimized: [{pid, wid, x, y, w, h, title}], windows with no on-screen CG entry that
       // Accessibility still lists, as AXMinimized, with their CGWindowID.
