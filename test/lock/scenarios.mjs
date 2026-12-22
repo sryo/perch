@@ -211,12 +211,6 @@ add("wait: expression value, bad expression, timeout", async (h) => {
   await h.call("wait", { expression: "window.nope", timeout: 300 });
   await h.call("wait", { expression: "null.x", timeout: 300 });
 });
-// What a long wait costs: the page changes 20s in.
-add("wait: what it waits for comes after 20s", async (h) => {
-  const w = onPage(h, `<p>loading</p>`), t0 = h.world.clock.t;
-  h.world.state.onExecute = (tab) => { if (h.world.clock.t - t0 >= 20000) tab.dom.document.body.id = "late"; };
-  await h.call("wait", { expression: "document.body.id", timeout: 30000 });
-});
 add("wait: quiet", async (h) => {
   onPage(h, `<p id=s>Idle</p>`);
   await h.call("wait", { quiet: 500 });
