@@ -2372,6 +2372,8 @@ function jxaRuntime(BROWSERS, HANG) {
       attr(app, "AXRole");
       try { $.AXUIElementSetAttributeValue(app, $("AXManualAccessibility"), $(true)); } catch (e) {}
       for (let i = 0; i < 10 && !r.best && r.areas === 0 && (until == null || Date.now() < until); i++) { delay(0.1); r = walk(); }
+      // One that built nothing isn't kept, or every click for 5 minutes would refuse.
+      if (r.areas <= 0) delete axWoken[I.pid];
     }
     return r.best;
   }

@@ -391,6 +391,15 @@ test("a browser's page tree is woken again once 5 minutes have passed since the 
   assert.equal(o.aim, "ax", JSON.stringify(o));
 });
 
+test("a wake that built no page tree isn't kept: the next click wakes the browser again", async () => {
+  coldChrome({ noManual: true });
+  world.state.axDeaf = { 41: 1 };
+  const first = (await call("click", { trusted: true, selector: "#b" })).o;
+  assert.notEqual(first.aim, "ax", JSON.stringify(first));
+  const { o } = await call("click", { trusted: true, selector: "#b" });
+  assert.equal(o.aim, "ax", JSON.stringify(o));
+});
+
 // select {trusted} in a background tab, on a picker that opens only on trusted
 // input: start, the 400ms open poll, the shown-tab check, the typing step, the
 // list polls and pick, and the readback. The fake world answers each poll at
