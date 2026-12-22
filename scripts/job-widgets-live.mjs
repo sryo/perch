@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Live check of the job-form widgets agents failed on (test/fixtures/job-widgets.html),
-// in a window perch makes on a loft of its own, so the user's screen, front app
-// and tabs are never touched:
-//   node scripts/job-widgets-live.mjs
+// in a window perch makes on a loft of its own, so the user's tabs are never
+// touched:
+//   node scripts/job-widgets-live.mjs [--now]
+// Making the loft's window brings the browser forward for a moment, so it runs only
+// while the user is away (`fium away`); --now runs it with them there.
 // select on a plain-button country popover (by name past the flag, and the code
 // trigger's own "🇦🇷 +54" format), select on a react-select v3 without option
 // roles, a trusted fill into a masked phone, a fill {fields} of Workday-style date
@@ -11,11 +13,15 @@
 // Last, a second perch opens a loft tab and its client exits without close_tab, as
 // a headless agent run does: no window with that page may be left anywhere.
 // The last line is the number of failed checks.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { connect, text, ROOT } from "./mcp-client.mjs";
 import { frontGuard } from "./bench.mjs";
 
+if (!process.argv.includes("--now")) {
+  const r = spawnSync("fium", ["away"], { encoding: "utf8", timeout: 30000 });
+  if (r.status !== 0) { console.error(`user_present: runs only while the user is away (${(r.stdout || "").trim() || "fium away did not answer"}); --now runs it anyway`); process.exit(2); }
+}
 const jxa = (src) => execFileSync("osascript", ["-l", "JavaScript", "-e", src], { encoding: "utf8" }).trim();
 const frontPid = () => Number(jxa(`ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier`));
 const url = `file://${join(ROOT, "test", "fixtures", "job-widgets.html")}`;
