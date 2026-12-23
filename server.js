@@ -4086,7 +4086,9 @@ function jxaRuntime(BROWSERS, HANG) {
       let n = 0;
       BROWSERS.forEach(function (b) {
         if (!alive(b.app)) return;
-        app(b.app).windows.bounds().forEach(function (x) { if (x && onOne([R], x)) n++; });
+        const wins = app(b.app).windows;
+        // Safari goes on listing a closed window, with no tabs.
+        wins.bounds().forEach(function (x, i) { if (x && onOne([R], x) && (b.kind !== "safari" || wins[i].tabs.length)) n++; });
       });
       return n;
     },
