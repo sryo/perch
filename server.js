@@ -27,6 +27,211 @@ export const BROWSERS = [
   { app: "Safari",               kind: "safari", key: "safari",      bundle: "com.apple.Safari" },
 ];
 
+// ---- rules both transports share ----
+//
+// What a wait, a readback, a select and a page fault mean, whichever way the page
+// is reached: the runtime below runs these through Apple Events, ROOM_FNS over
+// DevTools. No I/O here: a sequence is a generator that yields the page call it
+// needs next ([op, ...args]) and takes its answer, so one copy serves the
+// runtime's blocking calls and the rooms' async ones. Its source ships in the
+// prelude on jxaRuntime's HANG argument, so the same limits hold as for jxaRuntime
+// (no Node scope, ES2019).
+function sharedRules() {
+  // A wait polls every 50ms for its first 3s, then pauses 5% of the time waited, at
+  // most 1s: a job of minutes costs about one Apple Event a second, not 20, and its
+  // result is seen at most 5% late. A background tab's timers run about once a
+  // second anyway.
+  const pace = (waited) => (waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)));
+  // A perch page script's thrown error, by name only: its message and stack are
+  // page internals. A name that isn't an identifier is the page's text too.
+  const faultName = (v) => {
+    const n = v && v.__perch_error_name;
+    return typeof n === "string" && /^[A-Za-z_$][\w$]{0,39}$/.test(n) ? n : "Error";
+  };
+  const threw = (v) => !!v && v.__perch_error != null;
+  // Trusted input whose step before the post threw sends nothing; one whose check
+  // after it threw was sent but can't be vouched for.
+  const armFault = (tool, v) => ({ ok: false, error: `${tool}: the page script failed on this page (${faultName(v)}); nothing was ${tool === "press" ? "pressed" : "clicked"}` });
+  const checkFault = (tool, v) => `${tool}: the ${tool === "press" ? "key" : "click"} was sent; the page script failed checking it (${faultName(v)}); outcome unverified`;
+  const notVisible = (what) => "tab_not_visible: " + what + " needs the tab its window shows; retry later, new_tab {url, loft:true}, new_tab {from, app:\"room:<name>\"}, or activate_tab (takes focus)";
+  const SELECT_TAKEN = "another perch call on this tab took over this select; not verified";
+  const TA_TAKEN = "another perch call on this tab took over this fill's suggestions; not verified";
+  const RB_REPLACED = "timeout: click sent, but another perch call on this tab took over its readback state; the outcome is not verified";
+  // How much longer a select or typeahead waits on a list still loading at its bound.
+  const BUSY_MS = 2000;
+
+  // What a wait polls for: `js` gives each run's script, `done` judges its answer
+  // and `end` turns the poll's outcome into the result or the error, a timeout's
+  // built by `ranOut`.
+  function waitFor(a, start) {
+    const failed = (v) => { if (threw(v)) throw new Error(`wait: the page script failed on this page (${faultName(v)}); nothing verified`); };
+    // {quiet}: timed here, where the clock isn't throttled with the page. The
+    // window opens when a run arms the observer (fresh); a run that fails, finds a
+    // new document, sees activity since the last run it read, or finds another
+    // token (another perch call armed over this one) restarts it. Runs send a.arm
+    // until one answers, then a.js.
+    if (a.quiet) {
+      let last = start, quietFor = 0, armed = false, tok = null, act = null;
+      return {
+        js: () => (armed ? a.js : a.arm),
+        done(v) {
+          const now = Date.now();
+          if (threw(v)) return true;
+          if (!v || v.fresh || v.tok !== tok || v.act !== act) last = now;
+          if (v) { armed = true; tok = v.tok; act = v.act; }
+          quietFor = now - last;
+          return quietFor >= a.quiet;
+        },
+        end(r, ranOut) {
+          if (!r) throw ranOut(`timeout: wait timed out after ${a.timeout}ms; the page never stayed quiet for ${a.quiet}ms`);
+          failed(r.value);
+          return { waited: Date.now() - start, quietFor };
+        },
+      };
+    }
+    // With a.tok the page answers {tok} while pending: only a seen, lost or
+    // foreign-token answer ends the wait. With a.expr it answers {y, v}, {n} or {x}
+    // (Node's waitExpr); `last` keeps the latest answer for the timeout: what the
+    // expression threw, or a falsy value other than false (the plain "not yet").
+    let last = null;
+    const lastSeen = (v) => (!v ? "" : v.x != null ? "; the expression threw " + v.x : v.n === false ? "" : "; last value: " + JSON.stringify(v.n));
+    return {
+      js: a.js,
+      done: a.tok ? (v) => !!v && (!!v.seen || !!v.lost || v.tok !== a.tok)
+        : a.expr ? (v) => { if (v) last = v; return !!v && !!v.y; }
+        : (v) => v != null && v !== false,
+      end(r, ranOut) {
+        if (!r) throw ranOut(`timeout: wait timed out after ${a.timeout}ms${lastSeen(last)}`);
+        if (r.value && r.value.bad && a.selector) throw new Error("wait: bad selector: " + a.selector);
+        failed(r.value);
+        return r;
+      },
+    };
+  }
+
+  // The second page call of a click on a new-tab element (the first found it and
+  // answered `tok`). A second pass that ran another call's element, or found this
+  // call's element run by another's, is not this click's outcome.
+  function blankMiss(r, tok) {
+    const mine = r.tok === tok, taken = r.taken === tok;
+    delete r.tok; delete r.taken;
+    if (taken) return { ok: false, error: "click: another perch call on this tab sent this click; not verified" };
+    if (r.ok !== true) return r;
+    return mine ? null : { ok: false, error: "click: sent on another perch call's element; not verified" };
+  }
+
+  // After a click armed with readback: the first changed text/url within a.settle ms,
+  // else what the element shows now. Polled from here because page timers are throttled.
+  // `tok` is the owner token the arm returned: a read that answers from a record
+  // with another token (another perch call on the tab armed over this one), or a
+  // record some other call's read finished with no outcome it can vouch for,
+  // ends the call unverified with no more polling.
+  function* readbackSeq(a, tok) {
+    let lost = false;
+    const mine = (v) => { if (v && ((v.tok != null && v.tok !== tok) || v.done)) lost = true; return !lost; };
+    const r = yield ["poll", a.read, a.settle, 50, false, (v) => !mine(v) || (!!v && !v.pending)];
+    const v = lost ? null : r ? r.value : yield ["read", a.readFinal];
+    if (!mine(v)) return { ok: false, error: RB_REPLACED };
+    if (threw(v)) return { ok: false, error: `click: the click was sent; the page script failed reading it back (${faultName(v)}); outcome unverified` };
+    if (v) delete v.tok;
+    return v;
+  }
+
+  // A select or typeahead once its control was opened (`first`: that call's answer).
+  // first.tok (a typeahead's: a.tok, from fill's own page call) is the owner token of
+  // this call's page state. An answer from another call's state (another perch
+  // server's select or fill on this tab) ends the call, with nothing more pressed or
+  // posted. a.trusted: a control whose synthetic open shows no list of its own gets a
+  // trusted click (the tab its window shows only; never raised). A refused or missed
+  // click fails closed.
+  function* selectSeq(a, first) {
+    const tok = first.tok != null ? first.tok : a.tok, X = a.trusted, used = [];
+    let lost = false, last = null, warning = null, typed = false;
+    const own = (v) => { if (tok != null && v && typeof v === "object" && (v.lost || (v.tok != null && v.tok !== tok))) lost = true; return !lost; };
+    const until = (js, ms, step) => ["poll", js, ms, pace, step, (v) => {
+      if (!own(v)) return true;
+      if (v && v.pending) last = v;
+      return v != null && v !== false && !v.pending;
+    }];
+    const once = (v) => { own(v); return v; };
+    const done = (o) => {
+      if (lost) o = a.tool === "fill" ? { ok: false, kind: "typeahead", error: TA_TAKEN } : { ok: false, error: SELECT_TAKEN };
+      if (used.length && o) o.trusted = used;
+      if (warning && o && typeof o === "object") o.warning = o.warning ? o.warning + "; " + warning : warning;
+      if (o && typeof o === "object") delete o.tok;
+      return o;
+    };
+    // What ends the call after a trusted click on the control or the option, or null.
+    function* click(part) {
+      const c = yield ["click", { probe: part, check: X.check, tok }];
+      if (c.stop) return c.stop.lost ? (lost = true) : c.stop.gone ? null : c.stop;
+      if (c.out.warning) warning = c.out.warning;
+      if (!c.out.ok) return { ok: false, hit: c.out.hit, el: c.out.el, error: `the trusted click on ${c.out.el} did not land on it (hit: ${c.out.hit}); nothing was picked` };
+      used.push(part === X.option ? "option" : "control");
+      return null;
+    }
+    // A tab its window doesn't show can't take a trusted click; its control's own
+    // text box can take the editing command's trusted input instead (select_type).
+    // So does a shown one whose menu a trusted click leaves shut (it opens on typing).
+    if (X && !(yield until(X.open, 400))) {
+      if (lost) return done(null);
+      const shown = yield ["shown"];
+      if (shown) {
+        const c = yield* click(X.control);
+        if (c) return done(c);
+      }
+      if (!shown || !(yield until(X.open, 400))) {
+        if (lost) return done(null);
+        const r = once(yield ["step", X.type]);
+        if (lost) return done(null);
+        if (r && r.none && !shown) throw new Error(notVisible("select {trusted:true}"));
+        if (r && r.ok) { used.push("typed"); typed = true; }
+        else if (!r || !r.none) return done(r);
+      }
+    }
+    if (lost) return done(null);
+    // a.short: give up early unless a.probe says a list or companion is there.
+    // A pick step answering {settled} has found nothing more worth waiting for.
+    // "declared" (a list named but not shown yet) earns one a.step more, then asks again.
+    let picked = yield until(a.pick, a.short || a.wait || 2500, true);
+    if (!picked && !lost && a.short) {
+      let p = once(yield ["read", a.probe]), spent = a.short;
+      if (p === "declared" && a.step) {
+        picked = yield until(a.pick, a.step, true);
+        spent += a.step;
+        if (!picked && !lost) p = once(yield ["read", a.probe]);
+      }
+      if (!picked && !lost && p === true) picked = yield until(a.pick, a.wait - spent, true);
+    }
+    // A list still loading at the bound (a slow lookup's loading row) gets BUSY_MS more, once.
+    if (!picked && !lost && last && last.busy) picked = yield until(a.pick, BUSY_MS, true);
+    if (lost) return done(null);
+    if (picked && picked.value.settled) picked = null;
+    if (!picked && !a.missFinal) return done(once(yield ["read", a.miss]));
+    if (!picked) {
+      const m = yield until(a.miss, a.settle);
+      if (lost) return done(null);
+      return done(m ? m.value : once(yield ["read", a.missFinal]));
+    }
+    // A thrown pick never reaches the option click or the read: Node codes it.
+    if (picked.value.ok === false || picked.value.__perch_error != null) return done(picked.value);
+    const pressed = picked.value.picked;
+    // A pick that doesn't show while the popup stays open gets a trusted click on the option.
+    if (X && !typed && !(yield until(X.keep, 500))) {
+      if (lost) return done(null);
+      const c = yield* click(X.option);
+      if (c) return done(c);
+    }
+    if (lost) return done(null);
+    const read = yield until(a.read, 500);
+    const out = read ? read.value : once(yield ["read", a.readFinal]);
+    if (out && out.ok === false && typeof pressed === "string" && /^the page changed/.test(out.error)) out.pressed = pressed;
+    return done(out);
+  }
+  return { sharedRules, pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq };
+}
+const { pace, faultName, threw, armFault, checkFault, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = sharedRules();
+
 // ---- JXA runtime ----
 //
 // Everything that runs inside osascript lives in this one function. Its source
@@ -40,11 +245,11 @@ export const BROWSERS = [
 function jxaRuntime(BROWSERS, HANG) {
   ObjC.import("CoreGraphics");
   ObjC.import("Foundation");
+  const { pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = HANG;
   const KIND = {}, KEY = {}, BY_KEY = {}, BUNDLE = {};
   BROWSERS.forEach((b) => { KIND[b.app] = b.kind; KEY[b.app] = b.key; BY_KEY[b.key] = b.app; BUNDLE[b.app] = b.bundle; });
 
   // Errors start with a stable, browser-neutral code that clients branch on.
-  const notVisible = (what) => "tab_not_visible: " + what + " needs the tab its window shows; retry later, new_tab {url, loft:true}, new_tab {from, app:\"room:<name>\"}, or activate_tab (takes focus)";
   const OFFSCREEN = "window_offscreen: the browser window isn't on screen (minimized or on another Space)";
   const AMBIGUOUS = "window_ambiguous: another window of this browser has the same frame, so perch can't tell which is the target's; move or resize one";
   const TWINS = "window_ambiguous: two instances of this browser have windows on screen, so perch can't tell which is the target's; quit the other one";
@@ -707,11 +912,6 @@ function jxaRuntime(BROWSERS, HANG) {
   // Where eval_js {world:"main"}'s read takes the offset to read from, and how
   // long reading a long result's parts may run past the call's timeout.
   const MW_OFF = '"@perch_off@"', MW_READ_MS = 60000;
-  // A wait polls every 50ms for its first 3s, then pauses 5% of the time waited, at
-  // most 1s: a job of minutes costs about one Apple Event a second, not 20, and its
-  // result is seen at most 5% late. A background tab's timers run about once a
-  // second anyway.
-  const pace = function (waited) { return waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)); };
   const MW_BLOCKED = {
     csp: "its Content-Security-Policy blocks inline scripts",
     tt: "its Trusted Types policy (require-trusted-types-for 'script') blocks injected scripts",
@@ -895,13 +1095,6 @@ function jxaRuntime(BROWSERS, HANG) {
   const SILENT_MS = 1000;
   const UNANSWERED = HANG.unanswered;
   const ranOut = function (msg) { return new Error(msg + (pollSilent ? UNANSWERED : "")); };
-  // A timed-out wait {expression}'s last answer: what it threw, or a falsy value
-  // other than false (the plain "not yet").
-  function lastSeen(v) {
-    if (!v) return "";
-    if (v.x != null) return "; the expression threw " + v.x;
-    return v.n === false ? "" : "; last value: " + JSON.stringify(v.n);
-  }
 
 
   // Window geometry plus the pid and CGWindowID that screencapture -l and CGEvent
@@ -1445,7 +1638,7 @@ function jxaRuntime(BROWSERS, HANG) {
     dropFile(prefix + ".req");
     const task = $.NSTask.alloc.init;
     task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/osascript");
-    task.arguments = $(["-l", "JavaScript", "-e", "(" + jxaRuntime + ")(" + JSON.stringify(BROWSERS) + ", " + JSON.stringify(HANG) + ");__perch.shotHelper(" + JSON.stringify(prefix) + ", " + $.NSProcessInfo.processInfo.processIdentifier + ")"]);
+    task.arguments = $(["-l", "JavaScript", "-e", "(" + jxaRuntime + ")(" + JSON.stringify(BROWSERS) + ", Object.assign(" + JSON.stringify(HANG) + ", (" + HANG.sharedRules + ")()));__perch.shotHelper(" + JSON.stringify(prefix) + ", " + $.NSProcessInfo.processInfo.processIdentifier + ")"]);
     task.standardInput = $.NSFileHandle.fileHandleWithNullDevice;
     task.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
     task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
@@ -1970,32 +2163,18 @@ function jxaRuntime(BROWSERS, HANG) {
     });
   }
 
-  // After a click armed with readback: the first changed text/url within a.settle ms,
-  // else what the element shows now. Polled here because page timers are throttled.
-  // `tok` is the owner token the arm returned: a read that answers from a record
-  // with another token (another perch call on the tab armed over this one), or a
-  // record some other call's read finished with no outcome it can vouch for,
-  // ends the call unverified with no more polling.
-  function readback(t, a, tok) {
-    let lost = false;
-    const mine = function (v) { if (v && ((v.tok != null && v.tok !== tok) || v.done)) lost = true; return !lost; };
-    const v = afterStep("click", function () {
-      const r = poll(t, a.read, a.settle, 50, false, function (v) { return !mine(v) || (!!v && !v.pending); });
-      if (lost) return null;
-      const f = r ? r.value : readExec(t, a.readFinal);
-      mine(f);
-      return f;
-    });
-    if (lost) return { ok: false, error: RB_REPLACED };
-    if (threw(v)) return { ok: false, error: "click: the click was sent; the page script failed reading it back (" + faultName(v) + "); outcome unverified" };
-    if (v) delete v.tok;
-    return v;
+  // Runs a sharedRules sequence: each page call it yields, answered in turn.
+  function drive(steps, t, more) {
+    const ops = Object.assign({
+      poll: function (js, ms, interval, step, done) { return poll(t, js, ms, interval, step, done); },
+      read: function (js) { return readExec(t, js); },
+      step: function (js) { return stepRead(t, js); },
+    }, more);
+    let s = steps.next();
+    while (!s.done) s = steps.next(ops[s.value[0]].apply(null, s.value.slice(1)));
+    return s.value;
   }
-  const SELECT_TAKEN = "another perch call on this tab took over this select; not verified";
-  // How much longer a select or typeahead waits on a list still loading at its bound.
-  const BUSY_MS = 2000;
-  const TA_TAKEN = "another perch call on this tab took over this fill's suggestions; not verified";
-  const RB_REPLACED = "timeout: click sent, but another perch call on this tab took over its readback state; the outcome is not verified";
+  function readback(t, a, tok) { return afterStep("click", function () { return drive(readbackSeq(a, tok), t); }); }
 
   // A click that opens a new tab is found by the app's tab lists, one bulk read
   // of every window before and after: ids, or Safari's urls (its tabs have no id),
@@ -2133,53 +2312,15 @@ function jxaRuntime(BROWSERS, HANG) {
     }
     return r;
   }
-  // `go` is the click's second page call (the first found a new-tab element and
-  // answered `tok`). A second pass that ran another call's element, or found
-  // this call's element run by another's, is not this click's outcome.
+  // `go` is the click's second page call (sharedRules' blankMiss).
   function clickBlank(W, href, tok, go) {
     const before = tabSet(W);
     const r = go();
     if (!r) return r;
-    const mine = r.tok === tok, taken = r.taken === tok;
-    delete r.tok; delete r.taken;
-    if (taken) return { ok: false, error: "click: another perch call on this tab sent this click; not verified" };
-    if (r.ok !== true) return r;
-    if (!mine) return { ok: false, error: "click: sent on another perch call's element; not verified" };
+    const miss = blankMiss(r, tok);
+    if (miss) return miss;
     if (!before) { delete r.cancelled; return r; }
     return noteOpened(r, W, before, href);
-  }
-
-  // A perch page script's thrown error, by name only: its message and stack are
-  // page internals. A name that isn't an identifier is the page's text too.
-  function faultName(v) {
-    const n = v && v.__perch_error_name;
-    return typeof n === "string" && /^[A-Za-z_$][\w$]{0,39}$/.test(n) ? n : "Error";
-  }
-  const threw = function (v) { return !!v && v.__perch_error != null; };
-  // Trusted input whose step before the post threw sends nothing; one whose check
-  // after it threw was sent but can't be vouched for.
-  const armFault = function (tool, v) { return { ok: false, error: tool + ": the page script failed on this page (" + faultName(v) + "); nothing was " + (tool === "press" ? "pressed" : "clicked") }; };
-  const checkFault = function (tool, v) { return tool + ": the " + (tool === "press" ? "key" : "click") + " was sent; the page script failed checking it (" + faultName(v) + "); outcome unverified"; };
-
-  // wait {quiet}: timed here, where the clock isn't throttled with the page. The
-  // window opens when a run arms the observer (fresh); a run that fails, finds a
-  // new document, sees activity since the last run it read, or finds another
-  // token (another perch call armed over this one) restarts it. Runs send a.arm
-  // until one answers, then a.js.
-  function waitQuiet(a, start, interval) {
-    const t = pageTarget(a.target, "wait");
-    let last = start, quietFor = 0, armed = false, tok = null, act = null;
-    const r = poll(t, function () { return armed ? a.js : a.arm; }, a.timeout, interval, false, function (v) {
-      const now = Date.now();
-      if (v && v.__perch_error) return true;
-      if (!v || v.fresh || v.tok !== tok || v.act !== act) last = now;
-      if (v) { armed = true; tok = v.tok; act = v.act; }
-      quietFor = now - last;
-      return quietFor >= a.quiet;
-    }, start);
-    if (!r) throw ranOut("timeout: wait timed out after " + a.timeout + "ms; the page never stayed quiet for " + a.quiet + "ms");
-    if (r.value.__perch_error) throw new Error("wait: the page script failed on this page (" + faultName(r.value) + "); nothing verified");
-    return { waited: Date.now() - start, quietFor: quietFor };
   }
 
   // A refusal when the screen point falls on one of the page's embedded frames,
@@ -3496,31 +3637,22 @@ function jxaRuntime(BROWSERS, HANG) {
     // One event when the page is already there; then polls at `pace`.
     wait(a) {
       const start = Date.now();
-      if (a.quiet) return waitQuiet(a, start, 50);
-      // With a.tok the page answers {tok} while pending: only a seen, lost or
-      // foreign-token answer ends the wait.
-      // With a.expr the page answers {y, v}, {n} or {x} (Node's waitExpr); `last`
-      // keeps the latest answer for the timeout.
-      let last = null;
-      const done = a.tok ? function (v) { return !!v && (!!v.seen || !!v.lost || v.tok !== a.tok); }
-        : a.expr ? function (v) { if (v) last = v; return !!v && !!v.y; } : null;
+      const w = waitFor(a, start);
+      if (a.quiet) return w.end(poll(pageTarget(a.target, "wait"), w.js, a.timeout, 50, false, w.done, start), ranOut);
       let q = null, r = null;
       // A hinted Chromium handle's first poll is quickExec's one event, bounded.
-      const w = a.target || {};
-      const hinted = w.tabId != null && w.windowId == null && w.tabIndex == null && hints[w.tabId];
+      const at = a.target || {};
+      const hinted = at.tabId != null && at.windowId == null && at.tabIndex == null && hints[at.tabId];
       if (!hinted) { try { q = quickExec(a.target, a.js); } catch (e) {} }
       const v = q && pollValue(q.v);
-      if (done ? done(v) : v != null && v !== false) r = { value: v, waited: 0 };
+      if (w.done(v)) r = { value: v, waited: 0 };
       else {
         const t = pageTarget(a.target, "wait");
         if (q) delay(0.05);
-        r = poll(t, a.js, a.timeout, a.interval || pace, false, done, start);
+        r = poll(t, a.js, a.timeout, a.interval || pace, false, w.done, start);
         if (r) r.waited = Date.now() - start;
       }
-      if (!r) throw ranOut("timeout: wait timed out after " + a.timeout + "ms" + (a.expr ? lastSeen(last) : ""));
-      if (r.value && r.value.bad && a.selector) throw new Error("wait: bad selector: " + a.selector);
-      if (r.value && r.value.__perch_error) throw new Error("wait: the page script failed on this page (" + faultName(r.value) + "); nothing verified");
-      return r;
+      return w.end(r, ranOut);
     },
     // One round trip: stamp the current document, start the load, then wait until a
     // document without the stamp reports readyState 'complete'. Checking readyState
@@ -4091,101 +4223,13 @@ function jxaRuntime(BROWSERS, HANG) {
       const t = pageTarget(a.target, a.tool || "select");
       // No start: the caller's own page call already opened the control.
       const r = a.start ? stepRead(t, a.start) : { pending: true };
-      if (!r || !r.pending) {
-        return r;
-      }
-      // r.tok (a typeahead's: a.tok, from fill's own page call): the owner token of
-      // this call's page state. An answer from another call's state (another perch
-      // server's select or fill on this tab) ends the call, with nothing more
-      // pressed or posted.
-      const tok = r.tok != null ? r.tok : a.tok;
-      let lost = false, last = null;
-      const own = function (v) { if (tok != null && v && typeof v === "object" && (v.lost || (v.tok != null && v.tok !== tok))) lost = true; return !lost; };
-      const until = function (js, ms, step) {
-        return poll(t, js, ms, pace, step, function (v) { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
-      };
-      const once = function (v) { own(v); return v; };
+      if (!r || !r.pending) return r;
+      let T = null;
       return afterStep(a.tool || "select", function () {
-        // a.trusted: a control whose synthetic open shows no list of its own gets a
-        // trusted click (the tab its window shows only; never raised). A refused or
-        // missed click fails closed.
-        const X = a.trusted, used = [];
-        let fronted = null;
-        const done = function (o) {
-          if (lost) o = a.tool === "fill" ? { ok: false, kind: "typeahead", error: TA_TAKEN } : { ok: false, error: SELECT_TAKEN };
-          if (used.length && o) o.trusted = used;
-          if (fronted && o && typeof o === "object") o.warning = o.warning ? o.warning + "; " + fronted : fronted;
-          if (o && typeof o === "object") delete o.tok;
-          return o;
-        };
-        let T = null;
-        const selectClick = function (part) {
-          if (!T) T = trustedTarget({ target: a.target }, "select {trusted:true}");
-          const c = aimedClick(T, { probe: part, check: X.check, tok: tok }, "select");
-          if (c.stop) return c.stop.lost ? (lost = true) : c.stop.gone ? null : c.stop;
-          if (c.out.warning) fronted = c.out.warning;
-          if (!c.out.ok) return { ok: false, hit: c.out.hit, el: c.out.el, error: "the trusted click on " + c.out.el + " did not land on it (hit: " + c.out.hit + "); nothing was picked" };
-          used.push(part === X.option ? "option" : "control");
-          return null;
-        };
-        // A tab its window doesn't show can't take a trusted click; its control's own
-        // text box can take the editing command's trusted input instead (select_type).
-        // So does a shown one whose menu a trusted click leaves shut (it opens on typing).
-        let typed = false;
-        if (X && !until(X.open, 400)) {
-          if (lost) return done(null);
-          const shown = isActive(t);
-          if (shown) {
-            const c = selectClick(X.control);
-            if (c) return done(c);
-          }
-          if (!shown || !until(X.open, 400)) {
-            if (lost) return done(null);
-            const r = once(stepRead(t, X.type));
-            if (lost) return done(null);
-            if (r && r.none && !shown) throw new Error(notVisible("select {trusted:true}"));
-            if (r && r.ok) { used.push("typed"); typed = true; }
-            else if (!r || !r.none) return done(r);
-          }
-        }
-        if (lost) return done(null);
-        // a.short: give up early unless a.probe says a list or companion is there.
-        // A pick step answering {settled} has found nothing more worth waiting for.
-        // "declared" (a list named but not shown yet) earns one a.step more, then asks again.
-        let picked = until(a.pick, a.short || a.wait || 2500, true);
-        if (!picked && !lost && a.short) {
-          let p = once(readExec(t, a.probe)), spent = a.short;
-          if (p === "declared" && a.step) {
-            picked = until(a.pick, a.step, true);
-            spent += a.step;
-            if (!picked && !lost) p = once(readExec(t, a.probe));
-          }
-          if (!picked && !lost && p === true) picked = until(a.pick, a.wait - spent, true);
-        }
-        // A list still loading at the bound (a slow lookup's loading row) gets BUSY_MS more, once.
-        if (!picked && !lost && last && last.busy) picked = until(a.pick, BUSY_MS, true);
-        if (lost) return done(null);
-        if (picked && picked.value.settled) picked = null;
-        if (!picked && !a.missFinal) return done(once(readExec(t, a.miss)));
-        if (!picked) {
-          const m = until(a.miss, a.settle);
-          if (lost) return done(null);
-          return done(m ? m.value : once(readExec(t, a.missFinal)));
-        }
-        // A thrown pick never reaches the option click or the read: Node codes it.
-        if (picked.value.ok === false || picked.value.__perch_error != null) return done(picked.value);
-        const pressed = picked.value.picked;
-        // A pick that doesn't show while the popup stays open gets a trusted click on the option.
-        if (X && !typed && !until(X.keep, 500)) {
-          if (lost) return done(null);
-          const c = selectClick(X.option);
-          if (c) return done(c);
-        }
-        if (lost) return done(null);
-        const read = until(a.read, 500);
-        const out = read ? read.value : once(readExec(t, a.readFinal));
-        if (out && out.ok === false && typeof pressed === "string" && /^the page changed/.test(out.error)) out.pressed = pressed;
-        return done(out);
+        return drive(selectSeq(a, r), t, {
+          shown: function () { return isActive(t); },
+          click: function (c) { return aimedClick(T = T || trustedTarget({ target: a.target }, "select {trusted:true}"), c, "select"); },
+        });
       });
     },
     // Plain click: evalJs's one page call, which clicks unless the element opens
@@ -4372,7 +4416,7 @@ export const HANG = {
   noEvent: "the browser didn't answer an Apple Event in time",
 };
 
-export const JXA_PRELUDE = `(${jxaRuntime})(${JSON.stringify(BROWSERS)}, ${JSON.stringify(HANG)})`;
+export const JXA_PRELUDE = `(${jxaRuntime})(${JSON.stringify(BROWSERS)}, Object.assign(${JSON.stringify(HANG)}, (${sharedRules})()))`;
 export const DAEMON_PRELUDE = JXA_PRELUDE + ";__perch.warm()";
 
 export const ERR = {
@@ -5699,12 +5743,12 @@ async function roomPoll(t, js, timeout, interval, step, done, start = Date.now()
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// The runtime's pace.
-const roomPace = (waited) => (waited < 3000 ? 50 : Math.min(1000, Math.round(waited / 20)));
-const roomThrew = (v) => !!v && v.__perch_error != null;
-const roomFault = (v) => { const n = v && v.__perch_error_name; return typeof n === "string" && /^[A-Za-z_$][\w$]{0,39}$/.test(n) ? n : "Error"; };
-const roomArmFault = (tool, v) => ({ ok: false, error: `${tool}: the page script failed on this page (${roomFault(v)}); nothing was ${tool === "press" ? "pressed" : "clicked"}` });
-const roomCheckFault = (tool, v) => `${tool}: the ${tool === "press" ? "key" : "click"} was sent; the page script failed checking it (${roomFault(v)}); outcome unverified`;
+async function roomDrive(steps, t, more) {
+  const ops = { poll: (...x) => roomPoll(t, ...x), read: (js) => roomRead(t, js), step: (js) => roomStep(t, js), ...more };
+  let s = steps.next();
+  while (!s.done) s = steps.next(await ops[s.value[0]](...s.value.slice(1)));
+  return s.value;
+}
 // The tab is shown inside the room (no window of the user's moves) so it paints
 // for a screenshot and takes input like a foreground tab.
 export const roomShotWait = { ms: 5000 };
@@ -5744,11 +5788,8 @@ async function roomClickBlank(t, href, tok, go) {
   try { before = new Set((await roomPages(t.conn)).map((p) => p.targetId)); } catch {}
   const r = await go();
   if (!r) return r;
-  const mine = r.tok === tok, taken = r.taken === tok;
-  delete r.tok; delete r.taken;
-  if (taken) return { ok: false, error: "click: another perch call on this tab sent this click; not verified" };
-  if (r.ok !== true) return r;
-  if (!mine) return { ok: false, error: "click: sent on another perch call's element; not verified" };
+  const miss = blankMiss(r, tok);
+  if (miss) return miss;
   return before ? roomOpened(t, r, before, href) : r;
 }
 // The tab a click opened, by the room's target list before and after.
@@ -5771,21 +5812,7 @@ async function roomOpened(t, r, before, href) {
   }
   return r;
 }
-async function roomReadback(t, a, tok) {
-  let lost = false;
-  const mine = (v) => { if (v && ((v.tok != null && v.tok !== tok) || v.done)) lost = true; return !lost; };
-  const v = await roomAfterStep("click", async () => {
-    const r = await roomPoll(t, a.read, a.settle, 50, false, (x) => !mine(x) || (!!x && !x.pending));
-    if (lost) return null;
-    const f = r ? r.value : await roomRead(t, a.readFinal);
-    mine(f);
-    return f;
-  });
-  if (lost) return { ok: false, error: "timeout: click sent, but another perch call on this tab took over its readback state; the outcome is not verified" };
-  if (roomThrew(v)) return { ok: false, error: `click: the click was sent; the page script failed reading it back (${roomFault(v)}); outcome unverified` };
-  if (v) delete v.tok;
-  return v;
-}
+const roomReadback = (t, a, tok) => roomAfterStep("click", () => roomDrive(readbackSeq(a, tok), t));
 async function roomProbe(t, js) {
   for (let i = 0; ; i++) {
     const p = await roomRead(t, js);
@@ -5807,18 +5834,13 @@ async function roomAimedClick(t, a, tool, before) {
   if (!p || !p.ok) return { stop: p };
   if (a.tok != null && p.tok !== a.tok) return { stop: { ok: false, lost: true } };
   const bad = before && await before(p);
-  if (roomThrew(bad)) return { stop: roomArmFault(tool, bad) };
+  if (threw(bad)) return { stop: armFault(tool, bad) };
   if (bad && bad.ok === false) return { stop: bad };
   const pt = { x: Math.round(p.cx), y: Math.round(p.cy) };
   const down = await roomMouseClick(t, pt.x, pt.y);
   const check = roomLanded(await roomAfterStep(tool, () => roomClickCheck(t, a)), down);
   const out = { ok: check.hit === true, el: p.el, point: pt, aim: "cdp", delivery: "cdp" };
-  return { out: roomThrew(check) ? Object.assign(out, { ok: false, error: roomCheckFault(tool, check) }) : Object.assign(out, check), probe: p };
-}
-function roomLastSeen(v) {
-  if (!v) return "";
-  if (v.x != null) return "; the expression threw " + v.x;
-  return v.n === false ? "" : "; last value: " + JSON.stringify(v.n);
+  return { out: threw(check) ? Object.assign(out, { ok: false, error: checkFault(tool, check) }) : Object.assign(out, check), probe: p };
 }
 async function roomListTabs(only, quiet) {
   const reg = roomRegistry();
@@ -5893,28 +5915,8 @@ const ROOM_FNS = {
   },
   async wait(a) {
     const t = await roomTarget(a.target, "wait"), start = Date.now();
-    if (a.quiet) {
-      let last = start, quietFor = 0, armed = false, tok = null, act = null;
-      const r = await roomPoll(t, () => (armed ? a.js : a.arm), a.timeout, 50, false, (v) => {
-        const now = Date.now();
-        if (v && v.__perch_error) return true;
-        if (!v || v.fresh || v.tok !== tok || v.act !== act) last = now;
-        if (v) { armed = true; tok = v.tok; act = v.act; }
-        quietFor = now - last;
-        return quietFor >= a.quiet;
-      }, start);
-      if (!r) throw new Error(`timeout: wait timed out after ${a.timeout}ms; the page never stayed quiet for ${a.quiet}ms`);
-      if (r.value.__perch_error) throw new Error(`wait: the page script failed on this page (${roomFault(r.value)}); nothing verified`);
-      return { waited: Date.now() - start, quietFor };
-    }
-    let last = null;
-    const done = a.tok ? (v) => !!v && (!!v.seen || !!v.lost || v.tok !== a.tok)
-      : a.expr ? (v) => { if (v) last = v; return !!v && !!v.y; } : null;
-    const r = await roomPoll(t, a.js, a.timeout, a.interval || roomPace, false, done, start);
-    if (!r) throw new Error(`timeout: wait timed out after ${a.timeout}ms${a.expr ? roomLastSeen(last) : ""}`);
-    if (r.value && r.value.bad && a.selector) throw new Error("wait: bad selector: " + a.selector);
-    if (r.value && r.value.__perch_error) throw new Error(`wait: the page script failed on this page (${roomFault(r.value)}); nothing verified`);
-    return r;
+    const w = waitFor(a, start);
+    return w.end(await roomPoll(t, w.js, a.timeout, a.interval || (a.quiet ? 50 : pace), false, w.done, start), (m) => new Error(m));
   },
   // Done when the main frame has committed the navigation's own loader (from
   // Page.frameNavigated) and its document reads complete. A same-document
@@ -6058,17 +6060,17 @@ const ROOM_FNS = {
     let out;
     if (a.x != null) {
       const f = await roomRead(t, a.frames);
-      if (!f || !f.rects) return { ok: false, error: "could not check the page for embedded frames at that point, so nothing was clicked" + (roomThrew(f) ? ` (${roomFault(f)})` : "") };
+      if (!f || !f.rects) return { ok: false, error: "could not check the page for embedded frames at that point, so nothing was clicked" + (threw(f) ? ` (${faultName(f)})` : "") };
       if (f.rects.some((r) => a.x >= r[0] && a.x < r[2] && a.y >= r[1] && a.y < r[3])) {
         return { ok: false, error: `point ${Math.round(a.x)},${Math.round(a.y)} is on an embedded frame; reach frame controls with eval_js in the frame's own tab, or click the element by ref` };
       }
       const bad = await arm();
-      if (roomThrew(bad)) return roomArmFault("click", bad);
+      if (threw(bad)) return armFault("click", bad);
       if (bad && bad.ok === false) return bad;
       const down = await roomMouseClick(t, a.x, a.y);
       const check = roomLanded(await roomAfterStep("click", () => roomClickCheck(t, a)), down);
       out = { ok: true, point: { x: a.x, y: a.y }, delivery: "cdp" };
-      if (roomThrew(check)) return Object.assign(out, { ok: false, error: roomCheckFault("click", check) });
+      if (threw(check)) return Object.assign(out, { ok: false, error: checkFault("click", check) });
       if (check.hit === undefined) out.note = "the page changed after the click (it may have navigated), so whether it landed is unknown";
       else if (check.hit !== true) return Object.assign(out, { ok: false, hit: false, error: `no click reached the page at ${a.x},${a.y}` });
       else Object.assign(out, { hit: true }, check.el ? { el: check.el } : {});
@@ -6090,7 +6092,7 @@ const ROOM_FNS = {
     await roomMouseClick(t, pt.x, pt.y);
     await t.conn.send("Input.insertText", { text: a.chunks.join("") }, t.S.id);
     const out = Object.assign({ el: p.el, aim: "cdp", delivery: "cdp" }, await roomAfterStep("fill", async () => noRec(await roomRead(t, a.check))));
-    if (!roomThrew(out) && out.ok !== false && (p.tok != null || out.pending) && !(out.pending && out.tok === p.tok)) {
+    if (!threw(out) && out.ok !== false && (p.tok != null || out.pending) && !(out.pending && out.tok === p.tok)) {
       return { ok: false, kind: "typeahead", el: p.el, hit: out.hit, delivery: "cdp", error: "another perch call on this tab took over this fill's suggestions; not verified" };
     }
     return out;
@@ -6099,14 +6101,14 @@ const ROOM_FNS = {
     const t = await roomTarget(a.target, "press");
     await roomShow(t);
     const arm = await roomStep(t, a.arm);
-    if (roomThrew(arm)) return roomArmFault("press", arm);
+    if (threw(arm)) return armFault("press", arm);
     if (!arm || arm.ok === false || arm.__perch_ref_miss) return arm;
     await roomKey(t, a.key);
     const check = await roomAfterStep("press", async () => {
       const r = await roomPoll(t, a.check, 1000, 25);
       return noRec(r ? r.value : await roomRead(t, a.final));
     });
-    if (roomThrew(check)) return { ok: false, el: arm.el, key: a.key, delivery: "cdp", error: roomCheckFault("press", check) };
+    if (threw(check)) return { ok: false, el: arm.el, key: a.key, delivery: "cdp", error: checkFault("press", check) };
     const out = Object.assign({ ok: check.hit === true, el: arm.el, key: a.key }, check, { delivery: "cdp" });
     if (check.hit === null) out.error = "no key reached the page";
     return out;
@@ -6115,73 +6117,10 @@ const ROOM_FNS = {
     const t = await roomTarget(a.target, a.tool || "select");
     const r = a.start ? await roomStep(t, a.start) : { pending: true };
     if (!r || !r.pending) return r;
-    const tok = r.tok != null ? r.tok : a.tok;
-    let lost = false, last = null;
-    const own = (v) => { if (tok != null && v && typeof v === "object" && (v.lost || (v.tok != null && v.tok !== tok))) lost = true; return !lost; };
-    const until = (js, ms, step) => roomPoll(t, js, ms, roomPace, step, (v) => { if (!own(v)) return true; if (v && v.pending) last = v; return v != null && v !== false && !v.pending; });
-    const once = (v) => { own(v); return v; };
-    return roomAfterStep(a.tool || "select", async () => {
-      const X = a.trusted, used = [];
-      const done = (o) => {
-        if (lost) o = a.tool === "fill" ? { ok: false, kind: "typeahead", error: "another perch call on this tab took over this fill's suggestions; not verified" } : { ok: false, error: "another perch call on this tab took over this select; not verified" };
-        if (used.length && o) o.trusted = used;
-        if (o && typeof o === "object") delete o.tok;
-        return o;
-      };
-      const selectClick = async (part) => {
-        await roomShow(t);
-        const c = await roomAimedClick(t, { probe: part, check: X.check, tok }, "select");
-        if (c.stop) return c.stop.lost ? (lost = true) : c.stop.gone ? null : c.stop;
-        if (!c.out.ok) return { ok: false, hit: c.out.hit, el: c.out.el, error: `the trusted click on ${c.out.el} did not land on it (hit: ${c.out.hit}); nothing was picked` };
-        used.push(part === X.option ? "option" : "control");
-        return null;
-      };
-      let typed = false;
-      if (X && !(await until(X.open, 400))) {
-        if (lost) return done(null);
-        const c = await selectClick(X.control);
-        if (c) return done(c);
-        if (!(await until(X.open, 400))) {
-          if (lost) return done(null);
-          const r2 = once(await roomStep(t, X.type));
-          if (lost) return done(null);
-          if (r2 && r2.ok) { used.push("typed"); typed = true; }
-          else if (!r2 || !r2.none) return done(r2);
-        }
-      }
-      if (lost) return done(null);
-      let picked = await until(a.pick, a.short || a.wait || 2500, true);
-      if (!picked && !lost && a.short) {
-        let p = once(await roomRead(t, a.probe)), spent = a.short;
-        if (p === "declared" && a.step) {
-          picked = await until(a.pick, a.step, true);
-          spent += a.step;
-          if (!picked && !lost) p = once(await roomRead(t, a.probe));
-        }
-        if (!picked && !lost && p === true) picked = await until(a.pick, a.wait - spent, true);
-      }
-      if (!picked && !lost && last && last.busy) picked = await until(a.pick, 2000, true);
-      if (lost) return done(null);
-      if (picked && picked.value.settled) picked = null;
-      if (!picked && !a.missFinal) return done(once(await roomRead(t, a.miss)));
-      if (!picked) {
-        const m = await until(a.miss, a.settle);
-        if (lost) return done(null);
-        return done(m ? m.value : once(await roomRead(t, a.missFinal)));
-      }
-      if (picked.value.ok === false || picked.value.__perch_error != null) return done(picked.value);
-      const pressed = picked.value.picked;
-      if (X && !typed && !(await until(X.keep, 500))) {
-        if (lost) return done(null);
-        const c = await selectClick(X.option);
-        if (c) return done(c);
-      }
-      if (lost) return done(null);
-      const read = await until(a.read, 500);
-      const out = read ? read.value : once(await roomRead(t, a.readFinal));
-      if (out && out.ok === false && typeof pressed === "string" && /^the page changed/.test(out.error)) out.pressed = pressed;
-      return done(out);
-    });
+    return roomAfterStep(a.tool || "select", () => roomDrive(selectSeq(a, r), t, {
+      shown: () => true,
+      click: async (c) => { await roomShow(t); return roomAimedClick(t, c, "select"); },
+    }));
   },
   // The page rows only: a room's embedded frames aren't walked (no Accessibility
   // tree of the VM's windows reaches the host), so frame rows say so.
@@ -6201,8 +6140,8 @@ const ROOM_FNS = {
       c = await roomRead(t, a.clip);
       if (!c || c.ok !== true) {
         if (c && c.unpainted) return { ok: false, error: "screenshot: the window isn't painting (covered or hidden); show the window or scroll the element into view and call again; nothing was captured" };
-        if (!roomThrew(c)) return c;
-        return roomFault(c) === "PerchStaleRef" ? c : { ok: false, error: `screenshot: the page script failed on this page (${roomFault(c)}); nothing was captured` };
+        if (!threw(c)) return c;
+        return faultName(c) === "PerchStaleRef" ? c : { ok: false, error: `screenshot: the page script failed on this page (${faultName(c)}); nothing was captured` };
       }
       if (c.moved) await roomPoll(t, a.painted, 500, 25, false, (v) => !v || v.painted || v.gone || v.token !== c.token);
       clip = { x: c.x, y: c.y, width: c.w, height: c.h, scale: a.maxWidth > 0 && Math.max(c.w, c.h) > a.maxWidth ? a.maxWidth / Math.max(c.w, c.h) : 1 };
@@ -12693,8 +12632,7 @@ async function rereadLast(target, tok, wait) {
 const SENT_NOUN = { click: "click", press: "keys", fill: "text" };
 function scriptFault(tool, r, args) {
   if (!r || typeof r !== "object" || r.__perch_error == null) return r;
-  const n = r.__perch_error_name;
-  const name = typeof n === "string" && /^[A-Za-z_$][\w$]{0,39}$/.test(n) ? n : "Error";
+  const name = faultName(r);
   if (name === "PerchStaleRef") {
     return args && args.ref != null ? { __perch_ref_miss: true, ref: String(args.ref) }
       : { ok: false, error: `${tool}: a ref's frame document is gone; call accessibility_snapshot again` };
@@ -12729,7 +12667,7 @@ const pickSuggestion = async (target, tok, key) => pageFault(await rt("select", 
   read: pageFn("fill_ta_read", key), readFinal: pageFn("fill_ta_read", { ...key, final: true }),
   short: 1000, step: 750, probe: pageFn("fill_ta_pick", { ...key, probe: true }),
 }, { lane: "slow" }), "typeahead");
-export const TA_TAKEN = "another perch call on this tab took over this fill's suggestions; not verified";
+export { TA_TAKEN };
 const taTaken = (extra) => ({ ok: false, kind: "typeahead", ...extra, error: TA_TAKEN });
 // The args a fill's typeahead state is keyed by, as the page's taKey reads them.
 const taArgs = ({ ref, selector, label_pattern, text }, trusted) => ({ ref, selector, label_pattern, text, ...(trusted ? { trusted: true } : {}) });
