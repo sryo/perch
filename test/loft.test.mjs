@@ -597,7 +597,7 @@ test("S1 loft:\"WxH\" makes a loft that size, owned by perch, and opens the wind
   const { r, o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
   assert.equal(r.isError, undefined, JSON.stringify(o));
   // No --owner: the desk outlives this perch (see D8), so its reaper downs the loft.
-  assert.deepEqual(runs(), [`up 1280x800 --new --label ${basename(process.cwd())} --wait 60 --json`]);
+  assert.deepEqual(runs(), [`up 1280x800 --new --label ${basename(process.cwd()).slice(0, 40)} --wait 60 --json`]);
   assert.deepEqual(made().map(([, , , p]) => p), [{ bounds: { x: -1280, y: 0, width: 1280, height: 800 } }]);
   assert.deepEqual(o, { app: "Google Chrome", tabId: "chrome:w901", loft: "loft-1", note: "loft-1 is this tab's alone: close_tab when you're done and it goes; unused for 60 minutes, perch closes it" });
 });
