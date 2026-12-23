@@ -37,6 +37,16 @@ export const BROWSERS = [
 // prelude on jxaRuntime's HANG argument, so the same limits hold as for jxaRuntime
 // (no Node scope, ES2019).
 function sharedRules() {
+  // A shot map's box in pixels of a W x H capture, kept inside it (cut if it had
+  // to be), for the runtime's capture and Node's screencapture fallback.
+  function clipPixels(m, W, H) {
+    const k = W / m.cw, px = function (o, v) { return k * (o + m.s * v); };
+    const x0 = Math.floor(px(m.ox, m.box.x0) + 1e-6), y0 = Math.floor(px(m.oy, m.box.y0) + 1e-6);
+    const x1 = Math.ceil(px(m.ox, m.box.x1) - 1e-6), y1 = Math.ceil(px(m.oy, m.box.y1) - 1e-6);
+    const x = Math.max(0, x0), y = Math.max(0, y0);
+    return { x: x, y: y, w: Math.min(W, x1) - x, h: Math.min(H, y1) - y, cut: x0 < 0 || y0 < 0 || x1 > W || y1 > H };
+  }
+
   // A wait polls every 50ms for its first 3s, then pauses 5% of the time waited, at
   // most 1s: a job of minutes costs about one Apple Event a second, not 20, and its
   // result is seen at most 5% late. A background tab's timers run about once a
@@ -228,9 +238,9 @@ function sharedRules() {
     if (out && out.ok === false && typeof pressed === "string" && /^the page changed/.test(out.error)) out.pressed = pressed;
     return done(out);
   }
-  return { sharedRules, pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq };
+  return { sharedRules, clipPixels, pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq };
 }
-const { pace, faultName, threw, armFault, checkFault, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = sharedRules();
+const { clipPixels, pace, faultName, threw, armFault, checkFault, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = sharedRules();
 
 // ---- JXA runtime ----
 //
@@ -245,7 +255,7 @@ const { pace, faultName, threw, armFault, checkFault, TA_TAKEN, waitFor, blankMi
 function jxaRuntime(BROWSERS, HANG) {
   ObjC.import("CoreGraphics");
   ObjC.import("Foundation");
-  const { pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = HANG;
+  const { clipPixels, pace, faultName, threw, armFault, checkFault, notVisible, TA_TAKEN, waitFor, blankMiss, readbackSeq, selectSeq } = HANG;
   const KIND = {}, KEY = {}, BY_KEY = {}, BUNDLE = {};
   BROWSERS.forEach((b) => { KIND[b.app] = b.kind; KEY[b.app] = b.key; BY_KEY[b.key] = b.app; BUNDLE[b.app] = b.bundle; });
 
@@ -312,6 +322,8 @@ function jxaRuntime(BROWSERS, HANG) {
     if (!h || !h.length) return mineIds(name);
     return (mineIds(name) || []).concat(h);
   };
+  // Whether a window's bounds ({x, y, width, height}) have their center on one of rects.
+  const onOne = (rects, b) => rects.some((r) => centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }));
   const centerIn = (r, b) => !!r && b.x + b.w / 2 >= r.x && b.x + b.w / 2 < r.x + r.w && b.y + b.h / 2 >= r.y && b.y + b.h / 2 < r.y + r.h;
   // The position of the app's front window that isn't perch's on the loft: 0 at
   // no cost while it has none there, -1 when every window is perch's.
@@ -1146,14 +1158,17 @@ function jxaRuntime(BROWSERS, HANG) {
   // takes input on its visible part. NSScreen frames are bottom-left based, from
   // the main (first) screen; CG's are top-left. An unreadable frame never refuses.
   function onAnyScreen(r) {
+    return onScreens(function (f) { return r.x < f.x + f.w && r.x + r.w > f.x && r.y < f.y + f.h && r.y + r.h > f.y; });
+  }
+  function onScreens(test) {
     try {
       appKit();
       const s = $.NSScreen.screens, n = Number(s.count);
       if (!n) return true;
       const mainH = s.objectAtIndex(0).frame.size.height;
       for (let i = 0; i < n; i++) {
-        const f = s.objectAtIndex(i).frame, x = f.origin.x, y = mainH - f.origin.y - f.size.height;
-        if (r.x < x + f.size.width && r.x + r.w > x && r.y < y + f.size.height && r.y + r.h > y) return true;
+        const f = s.objectAtIndex(i).frame;
+        if (test({ x: f.origin.x, y: mainH - f.origin.y - f.size.height, w: f.size.width, h: f.size.height })) return true;
       }
       return false;
     } catch (e) { return true; }
@@ -1163,19 +1178,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // its center on one of their screens and on no loft (a.lofts: every loft's
   // display). An unreadable screen list never refuses.
   function userSees(r, lofts) {
-    const c = { x: r.x, y: r.y, w: r.width, h: r.height };
-    if (displayRects(lofts).some(function (R) { return centerIn(R, c); })) return false;
-    try {
-      appKit();
-      const s = $.NSScreen.screens, n = Number(s.count);
-      if (!n) return true;
-      const mainH = s.objectAtIndex(0).frame.size.height;
-      for (let i = 0; i < n; i++) {
-        const f = s.objectAtIndex(i).frame;
-        if (centerIn({ x: f.origin.x, y: mainH - f.origin.y - f.size.height, w: f.size.width, h: f.size.height }, c)) return true;
-      }
-      return false;
-    } catch (e) { return true; }
+    return !onOne(displayRects(lofts), r) && onScreens(function (f) { return onOne([f], r); });
   }
   // The main screen's frame, where a window handed to the user goes.
   function mainScreen() {
@@ -1469,16 +1472,6 @@ function jxaRuntime(BROWSERS, HANG) {
     if (!w) return SHOT_NO_AREA;
     return { ox: w.x - r.x, oy: w.y - r.y, s: w.scale, box: box, cw: r.w, clipped: c.x < 0 || c.y < 0 || c.x + c.w > c.iw || c.y + c.h > c.ih };
   }
-  // A shot map's box in pixels of a W x H capture, kept inside it (cut if it had
-  // to be). Node's clipPixels does the same for the screencapture fallback.
-  function clipPixels(m, W, H) {
-    const k = W / m.cw, px = function (o, v) { return k * (o + m.s * v); };
-    const x0 = Math.floor(px(m.ox, m.box.x0) + 1e-6), y0 = Math.floor(px(m.oy, m.box.y0) + 1e-6);
-    const x1 = Math.ceil(px(m.ox, m.box.x1) - 1e-6), y1 = Math.ceil(px(m.oy, m.box.y1) - 1e-6);
-    const x = Math.max(0, x0), y = Math.max(0, y0);
-    return { x: x, y: y, w: Math.min(W, x1) - x, h: Math.min(H, y1) - y, cut: x0 < 0 || y0 < 0 || x1 > W || y1 > H };
-  }
-
   // The window's own pixels, cropped, scaled and encoded here, so a crop happens
   // inside the runtime call that scrolled and restores. CGPreflightScreenCaptureAccess
   // never prompts; without the grant it returns NO_GRANT, which the call refuses
@@ -1636,17 +1629,18 @@ function jxaRuntime(BROWSERS, HANG) {
     const prefix = tmpPath("perch-" + $.NSProcessInfo.processInfo.processIdentifier + "-h" + (++helperGen));
     // A request left under this prefix by an earlier daemon with the same pid.
     dropFile(prefix + ".req");
-    const task = $.NSTask.alloc.init;
-    task.executableURL = $.NSURL.fileURLWithPath("/usr/bin/osascript");
-    task.arguments = $(["-l", "JavaScript", "-e", "(" + jxaRuntime + ")(" + JSON.stringify(BROWSERS) + ", Object.assign(" + JSON.stringify(HANG) + ", (" + HANG.sharedRules + ")()));__perch.shotHelper(" + JSON.stringify(prefix) + ", " + $.NSProcessInfo.processInfo.processIdentifier + ")"]);
-    task.standardInput = $.NSFileHandle.fileHandleWithNullDevice;
-    task.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
-    task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
-    let launched = false;
-    try { launched = !!task.launchAndReturnError($()); } catch (e) {}
-    if (!launched) { helperOff = Date.now() + HELPER_LOCKED_MS; return false; }
+    const task = launch("/usr/bin/osascript", ["-l", "JavaScript", "-e", "(" + jxaRuntime + ")(" + JSON.stringify(BROWSERS) + ", Object.assign(" + JSON.stringify(HANG) + ", (" + HANG.sharedRules + ")()));__perch.shotHelper(" + JSON.stringify(prefix) + ", " + $.NSProcessInfo.processInfo.processIdentifier + ")"]);
+    if (!task) { helperOff = Date.now() + HELPER_LOCKED_MS; return false; }
     helper = { task: task, prefix: prefix, answered: false };
     return true;
+  }
+  // Starts a program with no input or output of this one's; null when it won't start.
+  function launch(path, args) {
+    const task = $.NSTask.alloc.init;
+    task.executableURL = $.NSURL.fileURLWithPath(path);
+    task.arguments = $(args);
+    task.standardInput = task.standardOutput = task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+    try { return task.launchAndReturnError($()) ? task : null; } catch (e) { return null; }
   }
   // Forgets the helper; this runtime's own is stopped and its slot cleared.
   function dropHelper() {
@@ -1804,14 +1798,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // deadline, so a retry shares the first run's.
   function launchShot(run) {
     const path = $.NSTemporaryDirectory().js + "perch-" + $.NSProcessInfo.processInfo.processIdentifier + "-" + (++shotSeq) + "." + run.type;
-    const task = $.NSTask.alloc.init;
-    task.executableURL = $.NSURL.fileURLWithPath("/usr/sbin/screencapture");
-    task.arguments = $(["-l", String(run.wid), "-x", "-o", "-r", "-t", run.type, path]);
-    task.standardOutput = $.NSFileHandle.fileHandleWithNullDevice;
-    task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
-    let launched = false;
-    try { launched = !!task.launchAndReturnError($()); } catch (e) {}
-    run.task = launched ? task : null;
+    run.task = launch("/usr/sbin/screencapture", ["-l", String(run.wid), "-x", "-o", "-r", "-t", run.type, path]);
     run.path = path;
     return run;
   }
@@ -1877,13 +1864,16 @@ function jxaRuntime(BROWSERS, HANG) {
   // The default route addresses the exact pid/window through SkyLight. Chromium
   // needs the window/gesture fields and an off-screen primer pair; a bare
   // SLEventPostToPid (as in the old --delivery probe) is ignored by its renderer.
-  // Field 1 is kCGMouseEventClickState, 2 kCGMouseEventPressure (raw indices:
-  // $.kCG* constants aren't reliably bridged).
-  function mouse(I, pt, type, state, pressure) {
+  function inWindow(I, pt) {
     const r = I.cgBounds || I.geom;
     if (!(pt.x >= r.x && pt.x < r.x + r.w && pt.y >= r.y && pt.y < r.y + r.h)) {
       throw new Error("point " + Math.round(pt.x) + "," + Math.round(pt.y) + " is outside the target window; nothing was clicked");
     }
+  }
+  // Field 1 is kCGMouseEventClickState, 2 kCGMouseEventPressure (raw indices:
+  // $.kCG* constants aren't reliably bridged).
+  function mouse(I, pt, type, state, pressure) {
+    inWindow(I, pt);
     const e = $.CGEventCreateMouseEvent($(), type, $.CGPointMake(pt.x, pt.y), 0);
     $.CGEventSetIntegerValueField(e, 1, state);
     $.CGEventSetDoubleValueField(e, 2, pressure);
@@ -2016,10 +2006,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // live it dragged a background Canary window to the screen's corner and grew it.
   const OFF_SCREEN = { x: -300000, y: -300000 };
   function skyClick(I, pt) {
-    const r = I.cgBounds || I.geom;
-    if (!(pt.x >= r.x && pt.x < r.x + r.w && pt.y >= r.y && pt.y < r.y + r.h)) {
-      throw new Error("point " + Math.round(pt.x) + "," + Math.round(pt.y) + " is outside the target window; nothing was clicked");
-    }
+    inWindow(I, pt);
     const group = Date.now() % 1000000000;
     skyMouse(I, pt, 5, 2, 0, group);
     // 0 to 15ms all clicked 70/70 live on Canary; 5ms keeps the primer ordered first.
@@ -2085,14 +2072,22 @@ function jxaRuntime(BROWSERS, HANG) {
   function skyKey(I, vk, uni, flags) {
     skyInit();
     if (I.pid == null) throw new Error("SkyLight target has no pid");
+    keyPair($.CGEventSourceCreate(1), vk, uni, flags & ~0x100000, function (e, down) {
+      $.SLEventPostToPid(I.pid, e);
+      if (down) delay(0.01);
+    });
+  }
+  // A key's down and up events carrying the text uni, each handed to post.
+  function keyPair(source, vk, uni, flags, post) {
+    // The stock bridge signature rejects NSData bytes as a UniChar*; rebinding it
+    // with void* parameters passes them through.
     ObjC.bindFunction("CGEventKeyboardSetUnicodeString", ["void", ["void *", "unsigned long", "void *"]]);
     const data = $(uni).dataUsingEncoding(0x94000100); // NSUTF16LittleEndianStringEncoding
     [true, false].forEach(function (down) {
-      if (!down) delay(0.01);
-      const e = $.CGEventCreateKeyboardEvent($.CGEventSourceCreate(1), vk, down);
+      const e = $.CGEventCreateKeyboardEvent(source, vk, down);
       $.CGEventKeyboardSetUnicodeString(e, uni.length, data.bytes);
-      $.CGEventSetFlags(e, flags & ~0x100000);
-      $.SLEventPostToPid(I.pid, e);
+      $.CGEventSetFlags(e, flags);
+      post(e, down);
     });
   }
 
@@ -2146,19 +2141,10 @@ function jxaRuntime(BROWSERS, HANG) {
   // Chunks are pre-split in Node (<= 20 UTF-16 units, CGEvent's buffer cap,
   // never splitting a surrogate pair).
   function typeChunks(chunks) {
-    // The stock bridge signature rejects NSData bytes as a UniChar*; rebinding it
-    // with void* parameters passes them through.
-    ObjC.bindFunction("CGEventKeyboardSetUnicodeString", ["void", ["void *", "unsigned long", "void *"]]);
     chunks.forEach(function (chunk) {
-      const data = $(chunk).dataUsingEncoding(0x94000100); // NSUTF16LittleEndianStringEncoding
-      [true, false].forEach(function (down) {
-        const e = $.CGEventCreateKeyboardEvent($(), 0, down);
-        $.CGEventKeyboardSetUnicodeString(e, chunk.length, data.bytes);
-        // A modifier held on the real keyboard would otherwise ride on the text
-        // and turn it into shortcuts (Command-W, Command-Q).
-        $.CGEventSetFlags(e, 0);
-        $.CGEventPost(1, e); // kCGSessionEventTap: foreground target
-      });
+      // No flags: a modifier held on the real keyboard would otherwise ride on the
+      // text and turn it into shortcuts (Command-W, Command-Q).
+      keyPair($(), 0, chunk, 0, function (e) { $.CGEventPost(1, e); }); // kCGSessionEventTap: foreground target
       delay(0.005);
     });
   }
@@ -2941,12 +2927,14 @@ function jxaRuntime(BROWSERS, HANG) {
     if (pagePaused(s.t) === false) return { ok: false, error: "the sheet on the tab's window does not pause the page, so it is not a leave-page prompt" + no };
     const ax = axInit();
     $.AXUIElementPerformAction(a.key === "Enter" ? s.leave : s.stay, $("AXPress"));
-    const start = Date.now();
-    while (ax.attr(s.el, "AXRole") != null) {
-      if (Date.now() - start >= 1000) return { ok: false, error: "the leave-page prompt is still open" };
-      delay(0.05);
-    }
+    if (!goneIn(ax, s.el)) return { ok: false, error: "the leave-page prompt is still open" };
     return { ok: true, dialog: "leave", message: s.message, answer: a.key === "Enter" ? "accept" : "dismiss" };
+  }
+
+  // Waits up to 1s for a pressed sheet to close.
+  function goneIn(ax, el) {
+    for (const start = Date.now(); ax.attr(el, "AXRole") != null; delay(0.05)) if (Date.now() - start >= 1000) return false;
+    return true;
   }
 
   // press {dialog} on the browser's open file chooser: Escape presses its cancel
@@ -2956,11 +2944,7 @@ function jxaRuntime(BROWSERS, HANG) {
     const ax = axInit(), c = panelButton(ax, panel, "AXCancelButton", "CancelButton");
     if (!c) return { ok: false, error: "the file chooser has no cancel button perch can find; hand it to the user" };
     $.AXUIElementPerformAction(c, $("AXPress"));
-    const start = Date.now();
-    while (ax.attr(panel, "AXRole") != null) {
-      if (Date.now() - start >= 1000) return { ok: false, error: "the file chooser is still open" };
-      delay(0.05);
-    }
+    if (!goneIn(ax, panel)) return { ok: false, error: "the file chooser is still open" };
     return { ok: true, dialog: "chooser", answer: "dismiss" };
   }
 
@@ -3041,15 +3025,7 @@ function jxaRuntime(BROWSERS, HANG) {
   }
   // A key pair to the foreground app, which the raise made the browser.
   function fgKey(vk, uni, flags) {
-    ObjC.bindFunction("CGEventKeyboardSetUnicodeString", ["void", ["void *", "unsigned long", "void *"]]);
-    const data = $(uni).dataUsingEncoding(0x94000100); // NSUTF16LittleEndianStringEncoding
-    [true, false].forEach(function (down) {
-      const e = $.CGEventCreateKeyboardEvent($(), vk, down);
-      $.CGEventKeyboardSetUnicodeString(e, uni.length, data.bytes);
-      $.CGEventSetFlags(e, flags);
-      $.CGEventPost(1, e); // kCGSessionEventTap: the foreground app
-      delay(0.01);
-    });
+    keyPair($(), vk, uni, flags, function (e) { $.CGEventPost(1, e); delay(0.01); }); // kCGSessionEventTap
   }
   // a.probe: whether a chooser is open now. Otherwise wait for the one the click
   // opened, type a.path into its Go to folder sheet and press its default button.
@@ -4065,7 +4041,7 @@ function jxaRuntime(BROWSERS, HANG) {
         if (!alive(w.app)) return out;
         try {
           const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
-          if (!any.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) return out;
+          if (!onOne(any, b)) return out;
           const raw = rects.some(function (r) { return wholly(r, b); }) ? parkWin(w.app, win, String(w.id)) : null;
           if (raw != null) out.base = KEY[w.app] + ":" + raw;
           else { win.close(); out.closed = true; }
@@ -4110,7 +4086,7 @@ function jxaRuntime(BROWSERS, HANG) {
       let n = 0;
       BROWSERS.forEach(function (b) {
         if (!alive(b.app)) return;
-        app(b.app).windows.bounds().forEach(function (x) { if (x && centerIn(R, { x: x.x, y: x.y, w: x.width, h: x.height })) n++; });
+        app(b.app).windows.bounds().forEach(function (x) { if (x && onOne([R], x)) n++; });
       });
       return n;
     },
@@ -4123,7 +4099,7 @@ function jxaRuntime(BROWSERS, HANG) {
           const rects = displayRects([w.displayId].concat(a.lofts || []));
           if (rects.length && alive(w.app)) {
             const win = app(w.app).windows.byId(Number(w.id)), b = win.bounds();
-            if (rects.some(function (R) { return centerIn(R, { x: b.x, y: b.y, w: b.width, h: b.height }); })) { win.close(); closed = true; }
+            if (onOne(rects, b)) { win.close(); closed = true; }
           }
         } catch (e) {}
         return { app: w.app, id: w.id, closed: closed };
@@ -4139,7 +4115,7 @@ function jxaRuntime(BROWSERS, HANG) {
           let closed = false;
           try {
             const w = app(name).windows.byId(Number(id)), b = w.bounds();
-            if (rects.some(function (r) { return centerIn(r, { x: b.x, y: b.y, w: b.width, h: b.height }); })) { w.close(); closed = true; }
+            if (onOne(rects, b)) { w.close(); closed = true; }
           } catch (e) {}
           out.push({ app: name, id: id, closed: closed });
         });
@@ -4155,7 +4131,7 @@ function jxaRuntime(BROWSERS, HANG) {
       let R = null;
       try {
         if (a.hold != null) R = loftRect({ displayId: a.hold });
-        else { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; R = { x: 0, y: 0, w: Number(f.size.width), h: Number(f.size.height) }; }
+        else R = mainScreen();
       } catch (e) {}
       if (!R) return { moved: false };
       try {
@@ -4198,7 +4174,7 @@ function jxaRuntime(BROWSERS, HANG) {
       wid = String(wid);
       if (wid === String(a.opener) || (ownedIds(name) || []).indexOf(wid) >= 0) return { same: true };
       const ob = ap.windows.byId(Number(a.opener)).bounds();
-      const R = (a.rects || []).filter(function (r) { return centerIn(r, { x: ob.x, y: ob.y, w: ob.width, h: ob.height }); })[0];
+      const R = (a.rects || []).filter(function (r) { return onOne([r], ob); })[0];
       if (!R) return { why: "its opener is no longer on the loft" };
       const b = win.bounds(), w = Math.min(b.width, R.w), ht = Math.min(b.height, R.h);
       try { win.bounds = { x: R.x + Math.round((R.w - w) / 2), y: R.y + Math.round((R.h - ht) / 2), width: w, height: ht }; } catch (e) {}
@@ -6632,16 +6608,19 @@ export async function loftIdleClose(keys, force = false) {
   const rest = keys.filter((k) => !loft.parked.has(k) && !live.includes(k));
   if (rest.length) await loftCloseKeys(rest);
   if (!live.length) return;
-  const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() });
+  await loftPark(live, (key) => { for (const [tab, k] of loft.tabWin) if (k === key) loftIdle.closed.add(tab); });
+  await deskFlush();
+  await deskCap();
+}
+// Parks these windows, or closes the ones that won't park; onPark sees each parked key.
+async function loftPark(keys, onPark = () => {}) {
+  const res = await rt("parkLoftWins", { wins: keys.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() });
   const lofts = new Set();
   for (const { app, id, base, closed } of res) {
     const key = `${app}\0${id}`;
-    if (base) { for (const [tab, k] of loft.tabWin) if (k === key) loftIdle.closed.add(tab); deskPark(key, base); }
-    else loftForget(app, id, closed, lofts);
+    if (base) { onPark(key); deskPark(key, base); } else loftForget(app, id, closed, lofts);
   }
   for (const lid of lofts) await loftRelease(lid);
-  await deskFlush();
-  await deskCap();
 }
 const KIND_OF_APP = (name) => BROWSERS.find((b) => b.app === name)?.kind;
 function loftForget(app, id, closed, lofts) {
@@ -6792,12 +6771,7 @@ async function deskClose(ws) {
 // (DESK_MAX parked) go to it, newest first, unowned; the rest close as before.
 async function deskHandOver() {
   const live = loftKeys().filter((k) => !loft.parked.has(k) && KIND_OF_APP(k.split("\0")[0]) === "chrome");
-  if (live.length) {
-    const res = await rt("parkLoftWins", { wins: live.map((k) => { const [app, id] = k.split("\0"); return { app, id }; }), rects: loft.rects, displays: loft.displays, lofts: loftDisplayIds() });
-    const lofts = new Set();
-    for (const { app, id, base, closed } of res) { if (base) deskPark(`${app}\0${id}`, base); else loftForget(app, id, closed, lofts); }
-    for (const lid of lofts) await loftRelease(lid);
-  }
+  if (live.length) await loftPark(live);
   if (!loft.parked.size) return;
   const until = Date.now() + (loftIdle.ms > 0 ? loftIdle.ms : LOFT_IDLE_MS), handed = [];
   await deskChange((d) => {
@@ -7111,15 +7085,6 @@ async function withGrantee(out) {
   const app = await (grantee.p ||= Promise.resolve().then(() => deps.grantee()).catch(() => null));
   if (app) c.text = c.text.split(GRANTEE).join(`${GRANTEE} (${JSON.stringify(String(app)).slice(1, -1)})`);
   return out;
-}
-
-// The runtime's clipPixels, for a screencapture of W x H pixels.
-function clipPixels(m, W, H) {
-  const k = W / m.cw, px = (o, v) => k * (o + m.s * v);
-  const x0 = Math.floor(px(m.ox, m.box.x0) + 1e-6), y0 = Math.floor(px(m.oy, m.box.y0) + 1e-6);
-  const x1 = Math.ceil(px(m.ox, m.box.x1) - 1e-6), y1 = Math.ceil(px(m.oy, m.box.y1) - 1e-6);
-  const x = Math.max(0, x0), y = Math.max(0, y0);
-  return { x, y, w: Math.min(W, x1) - x, h: Math.min(H, y1) - y, cut: x0 < 0 || y0 < 0 || x1 > W || y1 > H };
 }
 
 // Node's screencapture/sips fallback, bounded like the runtime's capture
@@ -7847,32 +7812,27 @@ function chosenAlready(s, opt, key) {
 const NONE_SAID = /^(no (results?|options?|match(es|ing)?|items?|suggestions?)|nothing (found|matche[sd])|0 (results?|options?|matches|items?)|not found)\b/i;
 // A shown notice in one of roots that the list has nothing for the text.
 function noneIn(roots) {
-  return roots.some(function (r) {
-    if (!r || !r.isConnected || !NONE_SAID.test(norm(r.textContent))) return false;
-    const w = document.createTreeWalker(r, 4);
-    for (let n = w.nextNode(); n; n = w.nextNode()) if (NONE_SAID.test(norm(n.nodeValue)) && vis(n.parentElement)) return true;
-    return false;
-  });
+  return roots.some(function (r) { return !!r && r.isConnected && NONE_SAID.test(norm(r.textContent)) && saysIn(r, NONE_SAID); });
+}
+// Whether a visible text of r's matches re.
+function saysIn(r, re) {
+  const w = document.createTreeWalker(r, 4);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (re.test(norm(n.nodeValue)) && vis(n.parentElement)) return true;
+  return false;
 }
 function loadingIn(roots) {
-  const none = NONE_SAID;
   const count = /^\d+ (results?|options?|suggestions?|items?) (are )?available\b/i, word = /^(loading|searching|fetching)\b/i;
   const SIGNS = "[aria-busy=true], [role=progressbar], [role=status], [aria-live], [class*=load], [class*=spin], [class*=animate-]";
   const busy = function (e) {
     const cls = String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className || "");
     const st = attr(e, "role") === "status" ? norm(textOf(e)) : "";
-    return (attr(e, "aria-busy") === "true" || attr(e, "role") === "progressbar" || (st && !none.test(st) && !count.test(st)) ||
+    return (attr(e, "aria-busy") === "true" || attr(e, "role") === "progressbar" || (st && !NONE_SAID.test(st) && !count.test(st)) ||
       /loading|spinner/i.test(cls) || cls.split(/\s+/).some(function (c) { return /^animate-(spin|pulse)$/.test(c.split(":").pop()); }) ||
       (e.hasAttribute("aria-live") && word.test(norm(textOf(e))))) && vis(e);
   };
-  const said = function (r) {
-    if (!/loading|searching|fetching/i.test(r.textContent)) return false;
-    const w = document.createTreeWalker(r, 4);
-    for (let n = w.nextNode(); n; n = w.nextNode()) if (word.test(norm(n.nodeValue)) && vis(n.parentElement)) return true;
-    return false;
-  };
   return roots.some(function (r) {
-    return !!r && r.isConnected && ((r.matches && r.matches(SIGNS) && busy(r)) || Array.prototype.some.call(r.querySelectorAll(SIGNS), busy) || said(r));
+    return !!r && r.isConnected && ((r.matches && r.matches(SIGNS) && busy(r)) || Array.prototype.some.call(r.querySelectorAll(SIGNS), busy) ||
+      (/loading|searching|fetching/i.test(r.textContent) && saysIn(r, word)));
   });
 }
 // Whether re names a select's control: its label or hint, each aria-labelledby
@@ -9320,27 +9280,25 @@ function stepOf(scope) {
 const READBACK_LIB = QUIET_LIB + INVALID_LIB + STEP_LIB + String.raw`
 function rbText(sel) { const n = document.querySelector(sel); return n ? clip(textOf(n), 300) : null; }
 // noOff leaves out the disabled flags, which a form sets while it posts.
-function rbSig(sel, noOff) {
+function rbEach(sel, read) {
   const n = document.querySelector(sel);
-  if (!n) return null;
-  const els = [n].concat(Array.prototype.slice.call(n.querySelectorAll("*"), 0, 50));
-  return els.map(function (el) {
+  return n && [n].concat(Array.prototype.slice.call(n.querySelectorAll("*"), 0, 50)).map(read).join("|");
+}
+function rbSig(sel, noOff) {
+  return rbEach(sel, function (el) {
     const f = ["aria-pressed", "aria-checked", "aria-selected", "aria-expanded"].map(function (k) { return el.getAttribute(k); });
     if (!noOff) f.push(!!el.disabled);
     if (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA") f.push(el.checked, el.type === "password" ? el.value.length : el.value);
     if (el.tagName === "OPTION") f.push(el.selected);
     return JSON.stringify(f);
-  }).join("|");
+  });
 }
 function rbCls(sel) {
-  const n = document.querySelector(sel);
-  if (!n) return null;
-  const els = [n].concat(Array.prototype.slice.call(n.querySelectorAll("*"), 0, 50));
-  return els.map(function (el) {
+  return rbEach(sel, function (el) {
     return String(el.getAttribute("class") || "").split(/\s+/).filter(function (c) {
       return c && !/hover|focus|anim|transition|ripple|spin/i.test(c);
     }).sort().join(" ");
-  }).join("|");
+  });
 }
 const RB_FIELDS = "input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), textarea, select, [contenteditable]:not([contenteditable=false])";
 const rbShown = function (n) { if (!n || !n.isConnected) return false; const b = n.getBoundingClientRect(); return b.width > 0 || b.height > 0; };
@@ -11936,16 +11894,10 @@ async function handOff(tabId, waits = true) {
   let r = { moved: false };
   if (hold) { try { r = await rt("loftHandOff", { app, id, hold: hold.displayId }); } catch {} }
   if (!r.held) { try { r = await rt("loftHandOff", { app, id }); } catch {} }
-  const ids = loft.wins.get(app);
-  if (ids) { ids.delete(id); if (!ids.size) loft.wins.delete(app); }
-  for (const [tab, k] of loft.tabWin) if (k === key) loft.tabWin.delete(tab);
-  loftIdle.used.delete(key);
-  loft.winInfo.delete(key);
-  loft.parked.delete(key);
-  deskGone.push({ app, id });
+  const lofts = new Set();
+  loftForget(app, id, false, lofts);
   await deskFlush();
-  const lid = loft.winLoft.get(key);
-  if (lid) { loft.winLoft.delete(key); await loftRelease(lid); }
+  for (const lid of lofts) await loftRelease(lid);
   loftIdleArm(0);
   return r.held ? { handed: tabId, held: "handoff" } : { handed: tabId, moved: !!r.moved };
 }
