@@ -763,6 +763,9 @@ export function makeWorld({ browsers = [], cg = [], loadTicks = 0, linger = 0, f
       const frame = (f) => (f ? { origin: { x: f.x, y: f.y }, size: { width: f.w, height: f.h } } : undefined);
       return { count: list.length, objectAtIndex: (i) => ({ backingScaleFactor: k, frame: frame(list[i]) }) };
     } },
+    // Taking the app's events is what tells a lane of new displays (state.stale: not yet).
+    NSDate: { distantPast: {} },
+    NSApp: { isNil: () => false, sendEvent() {}, nextEventMatchingMaskUntilDateInModeDequeue: () => { state.stale = false; return { isNil: () => true }; } },
     NSApplication: { get sharedApplication() { state.sharedApp = (state.sharedApp || 0) + 1; return { setActivationPolicy: (p) => { state.policies.push(p); return true; } }; } },
   };
   // The capture helper, an osascript NSTask running the runtime's shotHelper.

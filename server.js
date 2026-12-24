@@ -369,6 +369,27 @@ function jxaRuntime(BROWSERS, HANG) {
     appKitReady = true;
   }
 
+  // Displays come, go and move while a lane lives. An NSAppleScript `tell` (asExecute)
+  // takes app events as it waits, and from then on this process learns of a display
+  // only from those events: live, a lane that ran one saw no loft made after it. So
+  // take what is pending, once per call, waiting for none. A one-shot has no NSApp.
+  let displaysFresh = false;
+  function freshDisplays() {
+    if (displaysFresh) return;
+    displaysFresh = true;
+    try {
+      appKit();
+      const a = $.NSApp;
+      if (!a || a.isNil()) return;
+      for (let i = 0; i < 100; i++) {
+        const e = a.nextEventMatchingMaskUntilDateInModeDequeue(0xffffffffffffffff, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true);
+        if (!e || e.isNil()) return;
+        a.sendEvent(e);
+      }
+    } catch (e) {}
+  }
+  function freshScreens() { freshDisplays(); return $.NSScreen.screens; }
+
   // A browser's CG windows go by owner name, which a second instance of the same
   // app shares (another tool's headless copy). Only a regular app (activation
   // policy 0, a Dock icon) is the user's; a pid's policy is read once, over ObjC.
@@ -1163,7 +1184,7 @@ function jxaRuntime(BROWSERS, HANG) {
   function onScreens(test) {
     try {
       appKit();
-      const s = $.NSScreen.screens, n = Number(s.count);
+      const s = freshScreens(), n = Number(s.count);
       if (!n) return true;
       const mainH = s.objectAtIndex(0).frame.size.height;
       for (let i = 0; i < n; i++) {
@@ -1182,7 +1203,7 @@ function jxaRuntime(BROWSERS, HANG) {
   }
   // The main screen's frame, where a window handed to the user goes.
   function mainScreen() {
-    try { appKit(); const f = $.NSScreen.screens.objectAtIndex(0).frame; return { x: 0, y: 0, w: Number(f.size.width), h: Number(f.size.height) }; } catch (e) { return null; }
+    try { appKit(); const f = freshScreens().objectAtIndex(0).frame; return { x: 0, y: 0, w: Number(f.size.width), h: Number(f.size.height) }; } catch (e) { return null; }
   }
 
   // NSScreen leaves out loft's display, yet a window on it takes posted input
@@ -1771,7 +1792,7 @@ function jxaRuntime(BROWSERS, HANG) {
     if (!(maxWidth > 0)) return true;
     let k = 0;
     try {
-      const s = $.NSScreen.screens;
+      const s = freshScreens();
       for (let i = 0; i < Number(s.count); i++) k = Math.max(k, Number(s.objectAtIndex(i).backingScaleFactor));
     } catch (e) { return false; }
     const edge = points ? Math.max(points.w, points.h) : 0;
@@ -3281,6 +3302,7 @@ function jxaRuntime(BROWSERS, HANG) {
   // while the user is away (userAway).
   const LOFT_GONE = "no_browser: the loft is down (its display is gone); ask for a size and perch makes one: new_tab {url, loft:\"1280x800\"}";
   function loftRect(L) {
+    freshDisplays();
     let b = null, v = 0, m = 0;
     try { b = $.CGDisplayBounds(L.displayId); v = Number($.CGDisplayVendorNumber(L.displayId)); m = Number($.CGDisplayModelNumber(L.displayId)); } catch (e) {}
     if (!b || !(b.size.width > 0 && b.size.height > 0) || v !== 0x6c66 || m !== 0x7466) throw new Error(LOFT_GONE);
@@ -3484,7 +3506,7 @@ function jxaRuntime(BROWSERS, HANG) {
     warm() { try { appKit(); } catch (e) {} },
     shotHelper: shotHelper,
     helperServe: helperServe,
-    takeNote() { const n = note; note = null; return n; },
+    takeNote() { const n = note; note = null; displaysFresh = false; return n; },
     lateArm(t) { late = t; lateHeld = null; },
     loftArm(x) { loftOwn = x; gens = (x && x.gens) || {}; },
     userAway() { return userAway(); },
@@ -6899,7 +6921,11 @@ async function loftTab(url, app, from, label, onLoft) {
   if (!h) throw new Error(id === "default" ? LOFT_DOWN : `no_browser: loft ${id} is down; make it with loft up WIDTHxHEIGHT --id ${id} (github.com/sryo/loft), then retry`);
   const req = { app: app || null, url: at, loft: { displayId: h.displayId } };
   let r;
-  try { r = await rt("newTab", req); } catch (e) { if (size) await loftRelease(id); throw e; }
+  try { r = await rt("newTab", req); } catch (e) {
+    if (!size) throw e;
+    await loftRelease(id);
+    throw /its display is gone/.test(e.message) ? new Error("no_browser: perch made a loft but can't see its display; nothing was opened; use a room, or retry later") : e;
+  }
   const { loftWin, ...out } = r;
   if (size && loftWin) { loft.winLoft.set(`${out.app}\0${loftWin.id}`, id); out.loft = id; }
   if (loftWin) {

@@ -32,7 +32,7 @@ function install(spec, { displays = [LOFT_DISPLAY] } = {}) {
   world = makeWorld(spec);
   let base = displays, live = displays.includes(SIZED);
   Object.defineProperty(world.state, "displays", {
-    get: () => (live ? base.filter((d) => d !== SIZED).concat(loftDisplays()) : base),
+    get: () => (world.state.stale ? [] : live ? base.filter((d) => d !== SIZED).concat(loftDisplays()) : base),
     set: (v) => { base = v; live = false; },
     configurable: true,
   });
@@ -41,6 +41,8 @@ function install(spec, { displays = [LOFT_DISPLAY] } = {}) {
   DAEMONS.slow = world.daemon;
   world.reset();
 }
+// A lane that ran an NSAppleScript `tell` hears of displays only as it takes its app's events.
+const staleLane = () => { world.state.stale = true; };
 const call = async (name, args) => {
   const r = await handleCall(name, args);
   const t = r.content.find((c) => c.type === "text")?.text;
@@ -87,6 +89,42 @@ test("R1 a holder whose display is gone or isn't loft's makes no window", async 
     assert.match(t, /^error: no_browser: the loft is down \(its display is gone\); ask for a size and perch makes one: new_tab \{url, loft:"1280x800"\}$/);
     assert.deepEqual(made(), []);
   }
+});
+
+test("a loft whose display the warm lane can't see needn't be read by a new process, once the lane takes its events: the window opens there", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [SIZED] });
+  staleLane();
+  const { r, o } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  assert.equal(r.isError, undefined, JSON.stringify(o));
+  assert.equal(o.loft, "loft-1");
+  assert.equal(made().length, 1);
+  assert.equal(runs().filter((x) => x.startsWith("down")).length, 0);
+  staleLane();
+  assert.equal((await call("close_tab", { tabId: o.tabId })).o.ok, true);
+  await loftShutdown();
+  assert.equal(world.tabsOf("Google Chrome", 0).some((t) => t.page?.url === "https://job.test/"), false);
+});
+
+test("a loft no process can see is taken down again, and a caller who gave a size isn't told to give one", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()])], cg: [{ owner: "Google Chrome" }] }, { displays: [] });
+  const { t } = await call("new_tab", { url: "https://job.test/", loft: "1280x800" });
+  assert.match(t, /^error: no_browser: perch made a loft but can't see its display; nothing was opened; use a room/);
+  assert.doesNotMatch(t, /ask for a size/);
+  assert.deepEqual(made(), []);
+  assert.ok(runs().some((x) => x === "down loft-1"), runs().join());
+});
+
+test("a loft stays up while a new process finds a window on it, though the warm lane hadn't heard of its display", async () => {
+  const runs = sized();
+  install({ browsers: [chrome([userWin()], { boundsStuck: false })], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [SIZED] });
+  await call("new_tab", { url: "https://a.test/", loft: "1280x800" });
+  // The user's own window sits on that loft too when perch's goes.
+  Object.assign(world.winSpec("Google Chrome", 1), { x: -1280, y: 0, w: 1280, h: 800 });
+  staleLane();
+  await loftIdleClose();
+  assert.deepEqual(runs().filter((x) => x.startsWith("down")), []);
 });
 
 test("R1 Chrome: a new window made with the loft's live bounds, its tab at the url, nothing activated", async () => {
