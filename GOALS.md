@@ -60,6 +60,7 @@ When two goals conflict, the higher one wins.
 | 5 | lines of code in the server, comments left out | `server.js` | `cat server.js \| grep -vcE '^[[:space:]]*(//\|/?[*]\|$)'` |
 | 6 | no browser names in descriptions | `test/runtime.test.mjs` | `npm test` |
 | 2 | job-form widgets agents failed on (a plain-button popover, a react-select without option roles, a masked phone, date rows, a stale ref) work in one call each (failed checks) | `scripts/job-widgets-live.mjs`, `test/learn-clusters.test.mjs` | when server.js scripts/job-widgets-live.mjs: live: `node scripts/job-widgets-live.mjs` |
+| 2 | a perch already running sees each loft made after it ran a page script (failed checks) | `scripts/loft-lane-live.mjs`, `test/loft.test.mjs` | when server.js scripts/loft-lane-live.mjs: live: `node scripts/loft-lane-live.mjs` |
 | 2 | `install entries lost` (other servers or the user's keys gone, a config it couldn't parse rewritten) and `install rerun writes`, over install, rerun and uninstall | `scripts/install-bench.mjs`, `test/install.test.mjs` | `node scripts/install-bench.mjs` |
 
 Caps: `all=ask quality=hard time=ask+10% loc=ask+10% bytes=ask+10%`

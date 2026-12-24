@@ -91,7 +91,7 @@ test("R1 a holder whose display is gone or isn't loft's makes no window", async 
   }
 });
 
-test("a loft whose display the warm lane can't see needn't be read by a new process, once the lane takes its events: the window opens there", async () => {
+test("a loft made after the lane ran a page script is seen by it, and the window opens there", async () => {
   const runs = sized();
   install({ browsers: [chrome([userWin()])], cg: [{ owner: "Terminal" }, { owner: "Google Chrome" }] }, { displays: [SIZED] });
   staleLane();
