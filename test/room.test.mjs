@@ -365,6 +365,44 @@ test("screenshot {selector} clips to the element", async () => {
   assert.deepEqual(R.room("work").shot.clip, { x: 10, y: 20, width: 300, height: 100, scale: 1 });
 });
 
+// Chrome reads a clip in document coordinates, and its picture has the screen's pixel ratio.
+// Clipped at the view's own coordinates, a shot of a scrolled page came back blank.
+const view = (o) => { const w = R.room("work").targets.get("T0001").dom; for (const [k, v] of Object.entries(o)) Object.defineProperty(w, k, { configurable: true, value: v }); return w; };
+const shoot = async (args) => {
+  const r = await handleCall("screenshot", { target: tab(), ...args });
+  assert.equal(r.isError, undefined, r.content?.[0]?.text);
+  return JSON.parse(r.content.find((c) => c.type === "text").text);
+};
+
+test("a shrunk screenshot is one capture of what the scrolled page shows, no larger than maxWidth on a phone's screen too", async () => {
+  use();
+  view({ innerWidth: 1440, innerHeight: 900, scrollX: 12, scrollY: 2000 });
+  await shoot({ maxWidth: 720 });
+  assert.deepEqual([R.room("work").shot.clip, R.room("work").shots], [{ x: 12, y: 2000, width: 1440, height: 900, scale: 0.5 }, 1]);
+  await shoot({ maxWidth: 1440 });
+  assert.equal(R.room("work").shot.clip, undefined, "nothing to shrink: the plain view");
+  view({ innerWidth: 400, innerHeight: 800, devicePixelRatio: 2.5 });
+  const { clip } = (await shoot({ maxWidth: 1000 }), R.room("work").shot);
+  assert.equal(clip.scale, 0.5, "800 CSS px at 2.5 is 2000 pixels");
+});
+
+test("an element crop on a scrolled page is taken where the element is, and shrunk by its real pixels", async () => {
+  use({ rooms: { work: { tabs: [{ url: "https://a.test/", html: "<div id=d data-rect='10,20,300,100'>x</div>" }] } } });
+  view({ scrollX: 0, scrollY: 1500, devicePixelRatio: 2 });
+  await shoot({ selector: "#d", maxWidth: 300 });
+  assert.deepEqual(R.room("work").shot.clip, { x: 10, y: 1520, width: 300, height: 100, scale: 0.5 });
+});
+
+test("a page that can't say where it is scrolled is still captured whole, but no element is cropped from it", async () => {
+  use({ rooms: { work: { tabs: [{ url: "https://a.test/", html: "<div id=d data-rect='10,20,300,100'>x</div>" }] } } });
+  view({ matchMedia: () => { throw new Error("no"); } });
+  const meta = await shoot({ maxWidth: 200 });
+  assert.equal(R.room("work").shot.clip, undefined);
+  assert.equal(meta.appearance, undefined);
+  const r = await handleCall("screenshot", { target: tab(), selector: "#d" });
+  assert.match(r.content[0].text, /nothing was captured/);
+});
+
 test("an open dialog fails calls with dialog_open, and press {dialog} answers it", async () => {
   use();
   await call("eval_js", { script: "return 1", target: tab() });

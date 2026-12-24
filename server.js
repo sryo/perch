@@ -6113,7 +6113,7 @@ const ROOM_FNS = {
     const t = await roomTarget(a.target, "screenshot");
     await roomShow(t);
     const format = a.format === "jpeg" ? "jpeg" : "png";
-    let clip = null, c = null;
+    let c = null;
     if (a.clip) {
       c = await roomRead(t, a.clip);
       if (!c || c.ok !== true) {
@@ -6122,7 +6122,6 @@ const ROOM_FNS = {
         return faultName(c) === "PerchStaleRef" ? c : { ok: false, error: `screenshot: the page script failed on this page (${faultName(c)}); nothing was captured` };
       }
       if (c.moved) await roomPoll(t, a.painted, 500, 25, false, (v) => !v || v.painted || v.gone || v.token !== c.token);
-      clip = { x: c.x, y: c.y, width: c.w, height: c.h, scale: a.maxWidth > 0 && Math.max(c.w, c.h) > a.maxWidth ? a.maxWidth / Math.max(c.w, c.h) : 1 };
     }
     // Mid-navigation Chrome may never answer a capture, or say the page isn't
     // attached; so a capture waits roomShotWait.ms, and is sent once more after that.
@@ -6137,18 +6136,17 @@ const ROOM_FNS = {
         }
       }
     };
-    let data;
     try {
-      ({ data } = await cap(clip ? { clip } : {}));
-      let dims = imageDims(Buffer.from(data, "base64"));
-      if (!clip && dims && a.maxWidth > 0 && Math.max(dims.w, dims.h) > a.maxWidth) {
-        const vp = await roomRead(t, "JSON.stringify({w:innerWidth,h:innerHeight})");
-        ({ data } = await cap({ clip: { x: 0, y: 0, width: vp.w, height: vp.h, scale: (a.maxWidth / Math.max(dims.w, dims.h)) * (dims.w / vp.w) } }));
-        dims = imageDims(Buffer.from(data, "base64"));
-      }
+      // A clip is in document coordinates, and its picture in the screen's pixels.
+      const v = roomValue(await roomExec(t, "JSON.stringify({x:scrollX,y:scrollY,w:innerWidth,h:innerHeight,d:devicePixelRatio,dark:matchMedia('(prefers-color-scheme: dark)').matches})").catch(() => null));
+      if (c && !v) return { ok: false, error: "screenshot: the page didn't say how far it is scrolled, so the element can't be placed; nothing was captured" };
+      const box = c || (v && { x: 0, y: 0, w: v.w, h: v.h }), long = v ? Math.max(box.w, box.h) * v.d : 0;
+      const scale = a.maxWidth > 0 && long > a.maxWidth ? a.maxWidth / long : 1;
+      const { data } = await cap(c || scale < 1 ? { clip: { x: v.x + box.x, y: v.y + box.y, width: box.w, height: box.h, scale } } : {});
+      const dims = imageDims(Buffer.from(data, "base64"));
       const out = { data, image: dims, geom: { x: 0, y: 0, w: dims ? dims.w : 0, h: dims ? dims.h : 0 }, windowNumber: -1 };
-      try { out.appearance = (await roomRead(t, "JSON.stringify(matchMedia('(prefers-color-scheme: dark)').matches)")) === true ? "dark" : "light"; } catch {}
-      if (clip) Object.assign(out, { clip: { x: c.x, y: c.y, w: c.w, h: c.h }, aim: "cdp" });
+      if (v) out.appearance = v.dark ? "dark" : "light";
+      if (c) Object.assign(out, { clip: { x: c.x, y: c.y, w: c.w, h: c.h }, aim: "cdp" });
       return out;
     } finally {
       if (a.restore) await roomRead(t, a.restore).catch(() => {});

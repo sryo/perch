@@ -160,8 +160,10 @@ class FakeRoom {
         if (f === "silent") return;
         if (f === "detached") return err("Not attached to an active page");
         // A 2x1 PNG's header is enough for perch's imageDims.
-        const png = Buffer.alloc(33); png.writeUInt32BE(0x89504e47, 0); png.writeUInt32BE(params.clip ? Math.round(params.clip.width) : 1440, 16); png.writeUInt32BE(params.clip ? Math.round(params.clip.height) : 900, 20);
+        const { width, height, scale } = params.clip ?? { width: t.dom.innerWidth, height: t.dom.innerHeight, scale: 1 }, px = (n) => Math.round(n * scale * t.dom.devicePixelRatio);
+        const png = Buffer.alloc(33); png.writeUInt32BE(0x89504e47, 0); png.writeUInt32BE(px(width), 16); png.writeUInt32BE(px(height), 20);
         this.shot = params;
+        this.shots = (this.shots || 0) + 1;
         return ok({ data: png.toString("base64") });
       }
       case "Runtime.evaluate": {
